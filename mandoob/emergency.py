@@ -114,6 +114,173 @@ def record_attempt(session: dict, path: str, referer: str, result: str = "مُن
         return a.id
 
 
+# ---------------------------------------------------------------- حماية من الفحص الآلي (البوتات)
+# غريب غير مسجّل يطلب ملفات غير موجودة (backup.zip …) أو روابط غير موجودة بكثرة = برنامج فحص آلي.
+# لا يُسجَّل كمحاولة تنزيل لكل طلب (ولا إشعار لكل طلب): يُجمع في سجل يومي واحد لكل جهاز، ويُحظر الجهاز 24 ساعة
+# إذا تجاوز SCAN_LIMIT طلبًا مريبًا خلال SCAN_WINDOW ثانية. المسجّلون دخولهم لا يُحظرون أبدًا.
+SCAN_WINDOW = 60
+SCAN_LIMIT = 10
+BAN_SECONDS = 24 * 3600
+BAN_KEY = "scan_bans"
+SCAN_LOG = "scan_log:"
+_PROBES: dict[str, list[float]] = {}
+_BANS: dict[str, float] = {}
+_BANS_LOADED = [0.0]
+_POST_BAN: dict[str, int] = {}
+
+
+def client_ip(scope) -> str:
+    """عنوان الجهاز الحقيقي خلف وكيل Render: آخر قيمة في X-Forwarded-For (يضيفها الوكيل نفسه ولا يزوّرها العميل)."""
+    headers = dict(scope.get("headers") or [])
+    xff = headers.get(b"x-forwarded-for", b"").decode("latin-1")
+    if xff:
+        return xff.split(",")[-1].strip()[:64]
+    c = scope.get("client")
+    return (c[0] if c else "")[:64]
+
+
+def mask_ip(ip: str) -> str:
+    if "." in ip:
+        p = ip.split(".")
+        return ".".join(p[:2] + ["x", "x"]) if len(p) == 4 else ip
+    if ":" in ip:
+        return ":".join(ip.split(":")[:3]) + ":…"
+    return ip or "؟"
+
+
+def _load_bans(force: bool = False) -> None:
+    if not force and time.time() - _BANS_LOADED[0] < 60:
+        return
+    _BANS_LOADED[0] = time.time()
+    try:
+        with session_scope() as s:
+            row = s.get(Setting, BAN_KEY)
+            now = time.time()
+            _BANS.clear()
+            _BANS.update({k: float(v.get("until", 0)) for k, v in ((row.value or {}) if row else {}).items()
+                          if float(v.get("until", 0)) > now})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def is_banned(ip: str) -> bool:
+    _load_bans()
+    return bool(ip) and _BANS.get(ip, 0) > time.time()
+
+
+def bans(s) -> list[dict]:
+    from datetime import datetime, timezone
+    row = s.get(Setting, BAN_KEY)
+    now = time.time()
+    out = []
+    for ip, v in ((row.value or {}) if row else {}).items():
+        if float(v.get("until", 0)) > now:
+            out.append({"ip": ip, "masked": mask_ip(ip), "n": v.get("n", 0),
+                        "until": datetime.fromtimestamp(float(v["until"]), timezone.utc).replace(tzinfo=None),
+                        "at": datetime.fromtimestamp(float(v.get("at", now)), timezone.utc).replace(tzinfo=None)})
+    return sorted(out, key=lambda x: x["at"], reverse=True)
+
+
+def unban(s, ip: str) -> bool:
+    row = s.get(Setting, BAN_KEY)
+    v = dict((row.value or {}) if row else {})
+    if ip not in v:
+        return False
+    v.pop(ip)
+    row.value = v
+    _BANS.pop(ip, None)
+    _PROBES.pop(ip, None)
+    return True
+
+
+def _log_probe(ip: str, path: str, banned_now: bool = False, extra: int = 1) -> None:
+    from .timeutil import riyadh_today
+    key = SCAN_LOG + riyadh_today().isoformat()
+    with session_scope() as s:
+        row = s.get(Setting, key)
+        v = dict((row.value or {}) if row else {})
+        e = dict(v.get(ip) or {"n": 0, "first": now_utc().isoformat(), "paths": []})
+        e["n"] = int(e.get("n", 0)) + extra
+        e["last"] = now_utc().isoformat()
+        if path and path not in e["paths"] and len(e["paths"]) < 8:
+            e["paths"] = list(e["paths"]) + [path[:120]]
+        if banned_now:
+            e["banned"] = True
+        v[ip] = e
+        if row is None:
+            s.add(Setting(key=key, value=v))
+        else:
+            row.value = v
+        if banned_now:
+            b = s.get(Setting, BAN_KEY)
+            bv = dict((b.value or {}) if b else {})
+            bv = {k: x for k, x in bv.items() if float(x.get("until", 0)) > time.time()}
+            bv[ip] = {"until": time.time() + BAN_SECONDS, "at": time.time(), "n": e["n"]}
+            if b is None:
+                s.add(Setting(key=BAN_KEY, value=bv))
+            else:
+                b.value = bv
+            title = (f"🛡️ حُظر جهاز يفحص الموقع آليًا ({mask_ip(ip)}) لمدة 24 ساعة — {e['n']} طلب على ملفات "
+                     "أو روابط غير موجودة. لم يصل لأي بيانات.")
+            for u in s.scalars(select(User).where(User.active.is_(True))):
+                if can_access(u):
+                    s.add(Notification(user_id=u.id, title=title[:300], body="لوحة طوارئ ← الفحص الآلي من الإنترنت"))
+
+
+def note_probe(ip: str, path: str) -> bool:
+    """يسجّل طلبًا مريبًا من غريب، ويحظره إن تجاوز الحد. يعيد True إذا حُظر الآن."""
+    if not ip:
+        return False
+    if is_banned(ip):
+        _POST_BAN[ip] = _POST_BAN.get(ip, 0) + 1
+        if _POST_BAN[ip] >= 25:
+            n, _POST_BAN[ip] = _POST_BAN[ip], 0
+            try:
+                _log_probe(ip, "", extra=n)
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+    now = time.time()
+    q = [t for t in _PROBES.get(ip, []) if now - t < SCAN_WINDOW] + [now]
+    _PROBES[ip] = q
+    ban = len(q) > SCAN_LIMIT
+    try:
+        _log_probe(ip, path, banned_now=ban)
+    except Exception:  # noqa: BLE001
+        pass
+    if ban:
+        _BANS[ip] = now + BAN_SECONDS
+        _PROBES.pop(ip, None)
+    return ban
+
+
+def scan_summary(s, days: int = 7) -> list[dict]:
+    """سجل الفحص الآلي لآخر أيام: جهاز لكل سطر مع عدد الطلبات وأمثلة الروابط وحالة الحظر."""
+    from datetime import datetime, timedelta as _td
+    from .timeutil import riyadh_today
+    t = riyadh_today()
+    banned = {b["ip"]: b for b in bans(s)}
+    out = []
+    for i in range(days):
+        d = t - _td(days=i)
+        row = s.get(Setting, SCAN_LOG + d.isoformat())
+        for ip, e in ((row.value or {}) if row else {}).items():
+            out.append({"day": d, "ip": ip, "masked": mask_ip(ip), "n": e.get("n", 0), "paths": e.get("paths", []),
+                        "first": datetime.fromisoformat(e["first"]) if e.get("first") else None,
+                        "last": datetime.fromisoformat(e["last"]) if e.get("last") else None,
+                        "banned": banned.get(ip)})
+    return sorted(out, key=lambda x: (x["last"] or datetime.min), reverse=True)
+
+
+def _benign(path: str) -> bool:
+    """طلبات المتصفحات العادية التي قد لا توجد (أيقونة الموقع…) لا تُحسب فحصًا."""
+    return path in ("/favicon.ico", "/robots.txt", "/sitemap.xml") or path.startswith(("/apple-touch-icon", "/.well-known/"))
+
+
+def is_known_report(path: str) -> bool:
+    return any(re.match(rx, path) for rx, _, _ in REPORTS)
+
+
 class DownloadGuard:
     """يرفض كل تنزيل من الخادم ويُرجع المستخدم إلى صفحته برسالة المنع. داخل SessionMiddleware."""
 
@@ -125,12 +292,21 @@ class DownloadGuard:
             return await self.app(scope, receive, send)
         from .config import settings
         path = scope.get("path", "")
+        session = scope.get("session")
+        anon = not (session or {}).get("uid")
+        ip = client_ip(scope) if anon else ""
+        if anon and path != "/healthz" and not path.startswith("/static/") and is_banned(ip):
+            note_probe(ip, path)
+            return await self._forbidden(send)
+        if anon and is_file_path(path) and not is_known_report(path) and not path.startswith(("/static/", "/kit/")):
+            # ملف غير موجود في المنصة يطلبه غريب = فحص آلي: يُجمع في سجل واحد بدل محاولة تنزيل لكل طلب
+            note_probe(ip, path)
+            return await self._forbidden(send) if is_banned(ip) else await self._not_found(send)
         # «ملفات طلبات العملاء»: المواد التي اعتمدتها الإدارة فقط — المسارات تتحقق بنفسها من النشر والصلاحية
         if not settings.downloads_blocked or path.startswith(("/static/", "/kit/")):
-            return await self._timed(scope, receive, send)
+            return await self._timed(scope, receive, self._watch_404(scope, send, anon, ip, path))
         headers = dict(scope.get("headers") or [])
         referer = headers.get(b"referer", b"").decode("latin-1")
-        session = scope.get("session")
         if is_owner(session):
             if is_file_path(path):
                 try:
@@ -144,6 +320,8 @@ class DownloadGuard:
 
         async def _send(msg):
             if msg["type"] == "http.response.start":
+                if anon and msg.get("status") == 404 and not path.startswith("/static/") and not _benign(path):
+                    note_probe(ip, path)  # روابط غير موجودة بكثرة من غريب = فحص آلي
                 if is_file_response(msg.get("headers") or []):
                     start["blocked"] = True
                     return
@@ -154,6 +332,29 @@ class DownloadGuard:
                 return
             await send(msg)
         await self._timed(scope, receive, _send)
+
+    @staticmethod
+    def _watch_404(scope, send, anon, ip, path):
+        if not anon or path.startswith("/static/"):
+            return send
+
+        async def _s(msg):
+            if msg["type"] == "http.response.start" and msg.get("status") == 404 and not _benign(path):
+                note_probe(ip, path)
+            return await send(msg)
+        return _s
+
+    @staticmethod
+    async def _forbidden(send):
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"), (b"cache-control", b"no-store")]})
+        await send({"type": "http.response.body", "body": "Forbidden".encode()})
+
+    @staticmethod
+    async def _not_found(send):
+        await send({"type": "http.response.start", "status": 404,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"), (b"cache-control", b"no-store")]})
+        await send({"type": "http.response.body", "body": b"Not Found"})
 
     async def _timed(self, scope, receive, send):
         t0 = time.perf_counter()

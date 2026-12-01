@@ -29,6 +29,21 @@
   {% else %}<p class="muted" style="margin:0">لا توجد محاولات تنزيل.</p>{% endfor %}
 </div>
 
+<div class="card" id="scan"><div class="head2"><h2>🛡️ الفحص الآلي من الإنترنت</h2>
+<span class="small muted">برامج آلية (بوتات) تجرّب أسماء ملفات مثل backup.zip — الملفات غير موجودة أصلًا، ولا تصل لأي بيانات</span></div>
+<p class="small" style="margin:4px 0 10px">الحظر تلقائي: أي جهاز غير مسجّل يطلب أكثر من 10 ملفات أو روابط غير موجودة خلال دقيقة يُقفل عنه الموقع 24 ساعة. الموظفون المسجّلون لا يُحظرون أبدًا.
+{% if bans %}<b style="color:var(--err)"> محظور الآن: {{ bans|length }} جهاز.</b>{% endif %}</p>
+{% if scans %}<div class="tablewrap"><table><tr><th>اليوم</th><th>الجهاز</th><th>الطلبات</th><th>من — إلى</th><th>أمثلة على ما طلبه</th><th>الحالة</th></tr>
+{% for x in scans[:30] %}<tr><td>{{ fmt_date(x.day) }}</td><td class="ltr" style="white-space:nowrap">{{ x.masked }}</td><td><b>{{ x.n }}</b></td>
+<td class="ltr small" style="white-space:nowrap">{{ fmt(x.first).split('، ')[-1] if x.first else '—' }} — {{ fmt(x.last).split('، ')[-1] if x.last else '—' }}</td>
+<td class="ltr small">{{ x.paths[:4]|join('  ') }}{% if x.paths|length > 4 %} …{% endif %}</td>
+<td>{% if x.banned %}<span class="pill err" style="white-space:nowrap">محظور حتى {{ fmt(x.banned.until) }}</span>
+<form method="post" action="/emergency/unban" style="display:inline;margin:0"><input type="hidden" name="ip" value="{{ x.ip }}"><button class="btn sm" style="margin-inline-start:6px">رفع الحظر</button></form>
+{% elif x.n > 10 %}<span class="pill">انتهى الحظر</span>{% else %}<span class="pill ok">مراقَب</span>{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا يوجد فحص آلي في آخر 7 أيام.</p>{% endif %}
+{% if old_bots %}<p class="small muted" style="margin:8px 0 0">نُقلت {{ old_bots }} محاولة قديمة من بوتات (ملفات غير موجودة، قبل تفعيل الحظر) من قائمة «محاولات التنزيل» لتبقى القائمة لمحاولات الموظفين الحقيقية.</p>{% endif %}
+</div>
+
 <h2>حالة الخوادم</h2>
 <div class="svc">
 {% for v in svcs %}<div class="card"><div class="st {{ 'ok' if v.ok else 'bad' }}"><i></i>{{ v.name }}</div>

@@ -478,7 +478,10 @@ def emergency_page(request: Request, who: str = "", day_from: str = "", day_to: 
     from .. import emergency as E
     from ..config import settings as _st
     from ..models import DownloadAttempt
-    attempts = list(s.scalars(select(DownloadAttempt).order_by(DownloadAttempt.id.desc()).limit(100)))
+    # محاولات الغرباء على ملفات غير موجودة (بوتات فحص قديمة) تُعرض مجمّعة في «الفحص الآلي» لا هنا
+    bot_q = (DownloadAttempt.user_id.is_(None)) & (DownloadAttempt.report_id.is_(None)) & DownloadAttempt.label.like("ملف «%")
+    attempts = list(s.scalars(select(DownloadAttempt).where(~bot_q).order_by(DownloadAttempt.id.desc()).limit(100)))
+    old_bots = s.scalar(select(func.count(DownloadAttempt.id)).where(bot_q)) or 0
     repeats = {(u, t): n for u, t, n in s.execute(select(DownloadAttempt.user_id, DownloadAttempt.target,
                                                          func.count(DownloadAttempt.id))
                                                   .group_by(DownloadAttempt.user_id, DownloadAttempt.target))}
@@ -492,14 +495,27 @@ def emergency_page(request: Request, who: str = "", day_from: str = "", day_to: 
     page = render(request, "emergency.html", user, s, attempts=attempts, repeats=repeats, unread_ids=set(unread_ids),
                   svcs=svcs, mon=E.monitor(s, svcs), tl=E.timeline(s, who, _d(day_from), _d(day_to), etype), EVENT_TYPES=E.EVENT_TYPES,
                   who=who, day_from=day_from, day_to=day_to, etype=etype, blocked=_st.downloads_blocked,
-                  render_key=bool(_st.render_api_key), now=now_utc(), dt=E._dt)
+                  render_key=bool(_st.render_api_key), now=now_utc(), dt=E._dt,
+                  scans=E.scan_summary(s), bans=E.bans(s), old_bots=old_bots, mask_ip=E.mask_ip)
     # فتح اللوحة = قراءة التنبيهات (تبقى غير مقروءة حتى تُفتح)
+    for n in s.scalars(select(Notification).where(Notification.user_id == user.id, Notification.read.is_(False),
+                                                  Notification.title.like("🛡️ حُظر جهاز%"))):
+        n.read = True
     for a in s.scalars(select(DownloadAttempt).where(DownloadAttempt.read.is_(False))):
         a.read = True
     for n in s.scalars(select(Notification).where(Notification.user_id == user.id, Notification.read.is_(False),
                                                   Notification.title.like("مُنع تنزيل%"))):
         n.read = True
     return page
+
+
+@app.post("/emergency/unban")
+def emergency_unban(request: Request, ip: str = Form(...), user: User = Depends(require_emergency),
+                    s=Depends(get_db, scope="function")):
+    from .. import emergency as E
+    if E.unban(s, ip):
+        flash(request, f"رُفع الحظر عن الجهاز {E.mask_ip(ip)}")
+    return back("/emergency#scan")
 
 
 @app.get("/healthz")

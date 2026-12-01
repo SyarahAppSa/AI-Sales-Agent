@@ -92,9 +92,13 @@ def build(hours: float = 5.0) -> list[str]:
                                                                    CustomerMail.status == "received")) or 0
         L.append(f"\n[بريد العملاء] أُرسل {cm_out}، ردود واردة {cm_in}")
         # التنزيل والأعطال والبلاغات
-        da = list(s.scalars(select(DownloadAttempt).where(DownloadAttempt.at >= t0).order_by(DownloadAttempt.at)))
+        da = [d for d in s.scalars(select(DownloadAttempt).where(DownloadAttempt.at >= t0).order_by(DownloadAttempt.at))
+              if not (d.user_id is None and d.report_id is None and (d.label or "").startswith("ملف «"))]
         L.append(f"\n[محاولات التنزيل] {len(da)}" + ("" if not da else ": " + "؛ ".join(
             f"{hm(d.at)} {d.user_name} ← {d.label} ({d.result})" for d in da[-8:])))
+        from .emergency import bans as _bans, scan_summary as _scan
+        sc = [x for x in _scan(s, 1) if x["last"] and x["last"] >= t0]
+        L.append(f"[الفحص الآلي] {sum(x['n'] for x in sc)} طلب من {len(sc)} جهاز — محظور الآن {len(_bans(s))}")
         inc = list(s.scalars(select(Incident).where(Incident.at >= t0).order_by(Incident.at)))
         L.append(f"[الأعطال] {len(inc)}" + ("" if not inc else ": " + "؛ ".join(
             f"{hm(i.at)} {i.service}: {i.message[:70]}" for i in inc[-6:])))
