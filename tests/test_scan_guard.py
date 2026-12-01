@@ -52,3 +52,9 @@ def test_known_report_by_stranger_still_recorded_and_staff_never_banned(monkeypa
         for i in range(15):
             adm.get(f"/no-such-page-{i}", headers=ip)
         assert adm.get("/", headers=ip).status_code == 200              # المسجّل لا يُحظر
+
+
+def test_cloudflare_client_ip_preferred():
+    sc = {"headers": [(b"x-forwarded-for", b"9.9.9.9, 172.71.1.1"), (b"cf-connecting-ip", b"203.0.113.5")]}
+    assert E.client_ip(sc) == "203.0.113.5"
+    assert E.client_ip({"headers": [(b"x-forwarded-for", b"9.9.9.9, 172.71.1.1")]}) == "172.71.1.1"

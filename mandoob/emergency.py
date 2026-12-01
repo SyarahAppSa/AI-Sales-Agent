@@ -130,8 +130,13 @@ _POST_BAN: dict[str, int] = {}
 
 
 def client_ip(scope) -> str:
-    """عنوان الجهاز الحقيقي خلف وكيل Render: آخر قيمة في X-Forwarded-For (يضيفها الوكيل نفسه ولا يزوّرها العميل)."""
+    """عنوان الجهاز الحقيقي: Render يعمل خلف Cloudflare، وCloudflare يضع عنوان الزائر في CF-Connecting-IP
+    (ويستبدل أي قيمة يرسلها الزائر). آخر قيمة في X-Forwarded-For تكون عنوان Cloudflare نفسه، فلا تُستعمل إلا احتياطًا."""
     headers = dict(scope.get("headers") or [])
+    for h in (b"cf-connecting-ip", b"true-client-ip"):
+        v = headers.get(h, b"").decode("latin-1").strip()
+        if v:
+            return v[:64]
     xff = headers.get(b"x-forwarded-for", b"").decode("latin-1")
     if xff:
         return xff.split(",")[-1].strip()[:64]

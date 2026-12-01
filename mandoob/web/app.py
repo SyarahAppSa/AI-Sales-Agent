@@ -479,7 +479,7 @@ def emergency_page(request: Request, who: str = "", day_from: str = "", day_to: 
     from ..config import settings as _st
     from ..models import DownloadAttempt
     # محاولات الغرباء على ملفات غير موجودة (بوتات فحص قديمة) تُعرض مجمّعة في «الفحص الآلي» لا هنا
-    bot_q = (DownloadAttempt.user_id.is_(None)) & (DownloadAttempt.report_id.is_(None)) & DownloadAttempt.label.like("ملف «%")
+    bot_q = (DownloadAttempt.user_id.is_(None)) & DownloadAttempt.label.like("ملف «%")
     attempts = list(s.scalars(select(DownloadAttempt).where(~bot_q).order_by(DownloadAttempt.id.desc()).limit(100)))
     old_bots = s.scalar(select(func.count(DownloadAttempt.id)).where(bot_q)) or 0
     repeats = {(u, t): n for u, t, n in s.execute(select(DownloadAttempt.user_id, DownloadAttempt.target,
