@@ -482,3 +482,9 @@ background:linear-gradient(90deg,#efe8ff,#fdf4ff);border:1px solid #e4d8ff;anima
 @media (max-width:640px){.lbc-row{grid-template-columns:24px 26px minmax(0,1fr) 46px 40px}.lbc-bar{grid-column:3/4;grid-row:2}}
 .lbc-bar,.lbc-bar .lb-bar,.lbc-team .lb-bar{display:block}.lbc-bar .lb-bar i{height:100%}.lbc-team .lb-bar i{height:100%}
 @media (max-width:640px){.lbc-row{grid-template-columns:24px 26px minmax(0,1fr) 46px 40px;row-gap:4px}.lbc-bar{grid-column:3/6;grid-row:2}}
+/* «أنا لست روبوتًا» على شاشة الدخول */
+.captcha-box{display:flex;flex-direction:column;align-items:center;margin:4px 0 12px;min-height:78px}
+.captcha-box.sm{min-height:0;margin:0 0 8px}
+.captcha-box .g-recaptcha{max-width:100%}
+.cap-exp{color:var(--err);font-weight:700;margin-top:6px;text-align:center}
+@media (max-width:360px){.captcha-box .g-recaptcha{transform:scale(.88);transform-origin:center}}

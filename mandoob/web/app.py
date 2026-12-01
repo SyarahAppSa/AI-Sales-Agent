@@ -306,8 +306,11 @@ def _login_page(request: Request, portal: str, s):
     from ..auth import RESEND_AFTER_SECONDS, mail_ready
     sent = int(request.session.get(f"otp_{portal}_at") or 0)
     wait = max(0, RESEND_AFTER_SECONDS - (int(_t.time()) - sent)) if sent else 0
+    from .. import captcha as _cap
     return render(request, "otp_login.html", None, portal=portal, step=request.session.get(f"otp_{portal}"),
-                  wait=wait, bootstrap=(portal == "admin" and not mail_ready(s)))
+                  wait=wait, bootstrap=(portal == "admin" and not mail_ready(s)),
+                  captcha_key=settings.recaptcha_site_key if _cap.enabled() else "",
+                  last_email=request.session.get(f"login_email_{portal}", ""))
 
 
 @app.get("/admin/login", response_class=HTMLResponse)
@@ -320,8 +323,14 @@ def staff_login_page(request: Request, s=Depends(get_db, scope="function")):
     return _login_page(request, "staff", s)
 
 
-def _request_code(request: Request, portal: str, email: str, s):
+def _request_code(request: Request, portal: str, email: str, s, captcha: str = ""):
     from ..auth import OTPError, account_problem, request_code, send_code_email
+    from .. import captcha as _cap
+    request.session[f"login_email_{portal}"] = (email or "").strip()[:200]  # يبقى البريد مكتوبًا إن فشل التحقق
+    err = _cap.check(captcha, _client_ip(request))
+    if err:
+        flash(request, err, "err")
+        return
     problem = account_problem(s, email, portal)
     if problem:
         flash(request, problem, "err")
@@ -345,6 +354,11 @@ def _request_code(request: Request, portal: str, email: str, s):
     flash(request, "أُرسل كود الدخول إلى بريدك من بريد الشركة. صالح لمدة ٥ دقائق ولمرة واحدة.")
 
 
+def _client_ip(request: Request) -> str | None:
+    from ..emergency import client_ip
+    return client_ip(request.scope) or None
+
+
 def _verify_code(request: Request, portal: str, code: str, s):
     from ..auth import OTPError, verify_code
     email = request.session.get(f"otp_{portal}")
@@ -361,14 +375,16 @@ def _verify_code(request: Request, portal: str, code: str, s):
 
 
 @app.post("/admin/login/request")
-def admin_request_code(request: Request, email: str = Form(...), s=Depends(get_db, scope="function")):
-    _request_code(request, "admin", email, s)
+def admin_request_code(request: Request, email: str = Form(...), g_recaptcha_response: str = Form("", alias="g-recaptcha-response"),
+                       s=Depends(get_db, scope="function")):
+    _request_code(request, "admin", email, s, g_recaptcha_response)
     return back("/admin/login")
 
 
 @app.post("/portal/login/request")
-def staff_request_code(request: Request, email: str = Form(...), s=Depends(get_db, scope="function")):
-    _request_code(request, "staff", email, s)
+def staff_request_code(request: Request, email: str = Form(...), g_recaptcha_response: str = Form("", alias="g-recaptcha-response"),
+                       s=Depends(get_db, scope="function")):
+    _request_code(request, "staff", email, s, g_recaptcha_response)
     return back("/portal/login")
 
 

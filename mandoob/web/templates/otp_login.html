@@ -5,8 +5,10 @@
   <span class="tag">{{ 'بوابة الإدارة' if portal == 'admin' else 'بوابة الموظفين' }}</span></div>
   {% if not step %}
   <form method="post" action="{{ base }}/request">
-    <div class="field"><label>البريد الوظيفي (اسم المستخدم)</label><input name="email" type="email" required autofocus class="ltr" style="text-align:left" autocomplete="email"></div>
-    <button class="btn p" style="width:100%">إرسال كود الدخول</button>
+    <div class="field"><label>البريد الوظيفي (اسم المستخدم)</label><input name="email" type="email" required autofocus class="ltr" style="text-align:left" autocomplete="email" value="{{ last_email }}"></div>
+    {% if captcha_key %}<div class="captcha-box"><div class="g-recaptcha" data-sitekey="{{ captcha_key }}" data-callback="capOk" data-expired-callback="capExp"></div>
+    <div class="small cap-exp" hidden>انتهت صلاحية التحقق، يرجى المحاولة مرة أخرى</div></div>{% endif %}
+    <button class="btn p cap-btn" style="width:100%">إرسال كود الدخول</button>
   </form>
   <p class="small muted" style="margin-top:12px">سيصلك كود من ٦ أرقام صالح لمدة ٥ دقائق ولمرة واحدة. الدخول للحسابات النشطة التي أضافتها الإدارة فقط.</p>
   {% else %}
@@ -16,7 +18,7 @@
     <button class="btn p" style="width:100%">دخول</button>
   </form>
   <div class="row" style="margin-top:12px;justify-content:space-between">
-    <form method="post" action="{{ base }}/request"><input type="hidden" name="email" value="{{ step }}"><button class="btn sm" id="resend" {{ 'disabled' if wait > 0 }}>إعادة إرسال الكود{% if wait > 0 %} (<span id="wait">{{ wait }}</span> ث){% endif %}</button></form>
+    <form method="post" action="{{ base }}/request"><input type="hidden" name="email" value="{{ step }}">{% if captcha_key %}<div class="captcha-box sm"><div class="g-recaptcha" data-sitekey="{{ captcha_key }}" data-size="compact" data-callback="capOk" data-expired-callback="capExp"></div><div class="small cap-exp" hidden>انتهت صلاحية التحقق، يرجى المحاولة مرة أخرى</div></div>{% endif %}<button class="btn sm cap-btn" id="resend" {{ 'disabled' if wait > 0 }}>إعادة إرسال الكود{% if wait > 0 %} (<span id="wait">{{ wait }}</span> ث){% endif %}</button></form>
     <form method="post" action="{{ base }}/restart"><button class="btn sm">تغيير البريد</button></form>
   </div>
   <p class="small muted" style="margin-top:8px">الكود صالح ٥ دقائق ولمرة واحدة. إرسال كود جديد يلغي السابق.</p>
@@ -33,4 +35,14 @@
   </form></details>
   {% endif %}
 </div>
+{% if captcha_key %}
+<script src="https://www.google.com/recaptcha/api.js?hl={{ 'en' if cur_lang() == 'en' else 'ar' }}" async defer></script>
+<script>
+function capOk(){document.querySelectorAll('.cap-exp').forEach(function(e){e.hidden=true})}
+function capExp(){document.querySelectorAll('.cap-exp').forEach(function(e){e.hidden=false})}
+document.querySelectorAll('form').forEach(function(f){var g=f.querySelector('.g-recaptcha');if(!g)return;
+ f.addEventListener('submit',function(ev){var t=f.querySelector('[name="g-recaptcha-response"]');
+  if(!t||!t.value){ev.preventDefault();var m=f.querySelector('.cap-exp');if(m){m.textContent='يرجى تأكيد «أنا لست روبوتًا» قبل إرسال الكود';m.hidden=false}}});});
+</script>
+{% endif %}
 {% endblock %}

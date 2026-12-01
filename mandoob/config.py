@@ -62,6 +62,9 @@ class Settings:
     # سياسة حماية البيانات: منع كل تنزيل (Excel/CSV/PDF/مرفقات) لكل الحسابات. 0 لتعطيل المنع (الاختبارات فقط)
     downloads_blocked: bool = field(default_factory=lambda: _env("DOWNLOADS_BLOCKED", "1") not in ("0", "false", ""))
     render_api_key: str = field(default_factory=lambda: _env("RENDER_API_KEY"))
+    # «أنا لست روبوتًا» (Google reCAPTCHA v2 Checkbox) على شاشة الدخول — يعمل فقط إذا ضُبط المفتاحان
+    recaptcha_site_key: str = field(default_factory=lambda: _env("RECAPTCHA_SITE_KEY"))
+    recaptcha_secret: str = field(default_factory=lambda: _env("RECAPTCHA_SECRET"))
     smtp_host: str = field(default_factory=lambda: _env("SMTP_HOST"))
     smtp_port: str = field(default_factory=lambda: _env("SMTP_PORT", "465"))
     smtp_user: str = field(default_factory=lambda: _env("SMTP_USER"))
