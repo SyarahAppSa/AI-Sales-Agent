@@ -577,7 +577,19 @@ def home(request: Request, period: str = "7d", lb: str = "day", user: User = Dep
                   goal_n=goal_n, goal_why=_why(s) if goal_n < daily_target(s) else "",
                   today=riyadh_today(), recent=recent_customers(s, user), follow=needs_followup_today(s, user)[:8],
                   health=search_status(s), perf=perf, perf_today=perf_today, period=period, PERIODS=PERIODS,
-                  lb=_lb_board(s, user, lb))
+                  lb=_lb_board(s, user, lb), auto_assign_on=__import__("mandoob.assignment", fromlist=["x"]).auto_enabled(s))
+
+
+@app.post("/assign/auto")
+def assign_auto_toggle(request: Request, enabled: str = Form(""), user: User = Depends(current_user),
+                       s=Depends(get_db, scope="function")):
+    from ..assignment import set_auto
+    if user.role != "admin":
+        raise HTTPException(403)
+    set_auto(s, enabled == "1", user.name)
+    flash(request, "تم تفعيل الإسناد التلقائي" if enabled == "1" else
+          "أُوقف الإسناد التلقائي — المنشآت الجديدة تبقى «جاهزة للإسناد» لتوزيعها يدويًا")
+    return back("/")
 
 
 @app.post("/leaderboard/bravo")

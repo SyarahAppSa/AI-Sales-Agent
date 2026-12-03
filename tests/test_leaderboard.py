@@ -83,3 +83,23 @@ def test_bonus_streak_best_badges_bravo_and_celebration():
         assert cl.post("/leaderboard/bravo", data={"uid": rid}, follow_redirects=False).status_code in (403, 303, 307)
     with session_scope() as s:  # الموظف لا يرسل برافو لنفسه
         assert s.query(Notification).filter_by(user_id=rid).filter(Notification.title.like("%برافو%")).count() == 1
+
+
+def test_auto_assign_switch():
+    from mandoob.assignment import auto_assign, auto_enabled, set_auto
+    init_db()
+    with session_scope() as s:
+        _rep(s, "aa.rep@x.test", "مندوب الإسناد التلقائي")
+        set_auto(s, False, "test")
+        c = Company(name="منشأة بلا إسناد تلقائي", name_norm="منشأة بلا إسناد تلقائي")
+        s.add(c)
+        s.flush()
+        assert not auto_enabled(s) and auto_assign(s, c) is None and c.owner_id is None
+        set_auto(s, True, "test")
+        assert auto_assign(s, c) is not None and c.owner_id is not None
+    with TestClient(app) as cl:
+        otp_login(cl, ADMIN, "admin")
+        assert "إيقاف الإسناد التلقائي" in cl.get("/").text
+        cl.post("/assign/auto", data={})
+        assert "تفعيل الإسناد التلقائي" in cl.get("/").text
+        cl.post("/assign/auto", data={"enabled": "1"})

@@ -371,8 +371,8 @@ def _handle_candidate(run_id: int, cat_id: int, cand: Candidate, crawler: Crawle
         else:
             _bump(run, "rejected_count", src)
         if res.company is not None and res.outcome in ("new_complete", "completed_now"):
-            from ..assignment import assign_owner
-            assign_owner(s, res.company)
+            from ..assignment import auto_assign
+            auto_assign(s, res.company)
         return res.outcome
 
 
@@ -446,8 +446,8 @@ def enrich_incomplete(*, crawler: Crawler | None = None, limit: int = 100) -> in
                 if c.parent_id is None and c.lead_source in (None, "discovery") or (c.lead_source or "").startswith("carrier_of"):
                     c.counted_on = riyadh_today()
                 log_activity(s, c.id, "data", "اكتملت بيانات الشركة", "عُثر على البيان الناقص في موقعها")
-                from ..assignment import assign_owner
-                assign_owner(s, c)
+                from ..assignment import auto_assign
+                auto_assign(s, c)
                 completed += 1
             else:
                 from datetime import timedelta

@@ -43,6 +43,34 @@ def pick_owner(s: Session, company: Company) -> User | None:
     return loads[0][2]
 
 
+AUTO_KEY = "auto_assign"
+
+
+def auto_enabled(s: Session) -> bool:
+    """الإسناد التلقائي لنتائج البحث (المنشآت المكتملة الجديدة). يوقفه المالك؛ تبقى «جاهزة للإسناد» لتوزيعها يدويًا."""
+    from .models import Setting
+    row = s.get(Setting, AUTO_KEY)
+    return bool((row.value or {}).get("enabled", True)) if row else True
+
+
+def set_auto(s: Session, enabled: bool, by: str = "") -> None:
+    from .models import Setting
+    from .timeutil import now_utc
+    v = {"enabled": bool(enabled), "at": now_utc().isoformat(), "by": by}
+    row = s.get(Setting, AUTO_KEY)
+    if row is None:
+        s.add(Setting(key=AUTO_KEY, value=v))
+    else:
+        row.value = v
+
+
+def auto_assign(s: Session, company: Company) -> User | None:
+    """إسناد تلقائي لنتائج البحث فقط إذا كان مفعّلًا."""
+    if not auto_enabled(s):
+        return None
+    return assign_owner(s, company)
+
+
 def assign_owner(s: Session, company: Company, *, force_user_id: int | None = None) -> User | None:
     from .companies import log_activity
     if company.owner_id and not force_user_id:

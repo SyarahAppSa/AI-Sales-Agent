@@ -25,7 +25,7 @@
   <a class="kpi {{ 'attn' if cards.ready }}" href="{{ links.ready }}" data-card="ready">
     <div class="l">جاهزون للإسناد {{ icon('users', 20) }}</div>
     <div class="v">{{ cards.ready }}</div>
-    <div class="s">بيانات مكتملة ولم تُسند لموظف</div>
+    <div class="s">بيانات مكتملة ولم تُسند لموظف — الإسناد التلقائي: <b style="color:{{ 'var(--ok)' if auto_assign_on else 'var(--warn)' }}">{{ 'مفعّل' if auto_assign_on else 'موقوف' }}</b></div>
     <div class="go">إسناد للموظفين</div>
   </a>
   <a class="kpi {{ 'attn' if cards.followups }}" href="{{ links.followups }}" data-card="followups">
@@ -36,6 +36,9 @@
   </a>
 </div>
 
+{% if user.role == 'admin' %}<form method="post" action="/assign/auto" class="small" style="margin:-6px 0 14px;display:flex;gap:8px;align-items:center;justify-content:flex-end">
+<span class="muted">الإسناد التلقائي لنتائج البحث: <b style="color:{{ 'var(--ok)' if auto_assign_on else 'var(--warn)' }}">{{ 'مفعّل' if auto_assign_on else 'موقوف' }}</b></span>
+{% if auto_assign_on %}<button class="btn sm">إيقاف الإسناد التلقائي</button>{% else %}<input type="hidden" name="enabled" value="1"><button class="btn sm">تفعيل الإسناد التلقائي</button>{% endif %}</form>{% endif %}
 <div class="card adm-strip">
   <div class="head2"><h2>عملاء أضافتهم الإدارة</h2><a class="btn sm" href="/admin-lists">قائمة عملاء إدارية</a></div>
   {% if adm.rows %}<div class="adm-nums">
