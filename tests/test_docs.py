@@ -42,7 +42,7 @@ def test_quote_flow_from_company_issue_and_print():
     with TestClient(app, follow_redirects=False) as cl:
         otp_login(cl, ADMIN, "admin")
         # إنشاء من عميل
-        r = cl.post("/quotes/new", data={"company_id": cid, "name_ar": "شركة عرض السعر", "cr": "4030121974"})
+        r = cl.post("/quotes/new", data={"company_id": cid, "name_ar": "شركة عرض السعر", "name_en": "Ice Co", "cr": "4030121974", "vat": "300160858300003", "unified": "7001388409", "address_ar": "جدة", "phone": "055", "email": "a@b.sa", "rep_ar": "ممثل"})
         assert r.status_code == 303
         qid = int(r.headers["location"].rstrip("/").split("/")[-1])
         # إضافة بنود
@@ -58,7 +58,7 @@ def test_quote_flow_from_company_issue_and_print():
         pr = cl.get(f"/docs/{qid}/print")
         assert pr.status_code == 200 and "عرض سعر" in pr.text and "258.75" in pr.text and "quote-cover.png" in pr.text
         # إصدار عرض ثانٍ: الرقم يتسلسل
-        r2 = cl.post("/quotes/new", data={"name_ar": "شركة يدوية"})
+        r2 = cl.post("/quotes/new", data={"name_ar": "شركة يدوية", "name_en": "Manual", "cr": "1", "vat": "2", "unified": "3", "address_ar": "الرياض", "phone": "05", "email": "m@n.sa", "rep_ar": "ر"})
         qid2 = int(r2.headers["location"].rstrip("/").split("/")[-1])
         cl.post(f"/docs/{qid2}/issue")
         with session_scope() as s:
@@ -70,7 +70,7 @@ def test_contract_bilingual_issue_and_seed_clauses():
     with TestClient(app, follow_redirects=False) as cl:
         otp_login(cl, ADMIN, "admin")
         for lang in ("ar", "en"):
-            r = cl.post("/contracts/new", data={"name_ar": "عميل العقد", "name_en": "Contract Co",
+            r = cl.post("/contracts/new", data={"name_ar": "عميل العقد", "name_en": "Contract Co", "cr": "4030121974", "vat": "300160858300003", "unified": "7001388409", "address_ar": "جدة", "phone": "0543459564", "email": "x@kwality.com.sa", "rep_ar": "عبدالرحمن", "rep_en": "Abdulrahman",
                                                 "lang": lang, "vehicles": 270, "package": "silver",
                                                 "effective_date": "2026-11-24"})
             did = int(r.headers["location"].rstrip("/").split("/")[-1])
@@ -121,10 +121,31 @@ def test_contract_from_issued_quote_links_annex():
     init_db()
     with TestClient(app, follow_redirects=False) as cl:
         otp_login(cl, ADMIN, "admin")
-        rq = cl.post("/quotes/new", data={"name_ar": "عميل مرتبط"})
+        rq = cl.post("/quotes/new", data={"name_ar": "عميل مرتبط", "name_en": "Linked Co", "cr": "1", "vat": "2", "unified": "3", "address_ar": "جدة", "phone": "05", "email": "a@b.sa", "rep_ar": "ر", "rep_en": "R"})
         qid = int(rq.headers["location"].rstrip("/").split("/")[-1])
         cl.post(f"/docs/{qid}/issue")
-        rc = cl.post("/contracts/new", data={"name_ar": "عميل مرتبط", "from_quote": qid, "vehicles": 5, "package": "silver"})
+        rc = cl.post("/contracts/new", data={"name_ar": "عميل مرتبط", "name_en": "Linked Co", "cr": "1", "vat": "2", "unified": "3", "address_ar": "جدة", "phone": "05", "email": "a@b.sa", "rep_ar": "ر", "rep_en": "R", "from_quote": qid, "vehicles": 5, "package": "silver", "effective_date": "2026-12-01"})
         did = int(rc.headers["location"].rstrip("/").split("/")[-1])
         with session_scope() as s:
             assert s.get(Doc, did).linked_quote_id == qid
+
+
+def test_issue_blocked_until_required_fields_filled():
+    from mandoob.docs import missing_required
+    init_db()
+    with TestClient(app, follow_redirects=False) as cl:
+        otp_login(cl, ADMIN, "admin")
+        r = cl.post("/quotes/new", data={"name_ar": "ناقص"})  # بيانات ناقصة
+        qid = int(r.headers["location"].rstrip("/").split("/")[-1])
+        cl.post(f"/docs/{qid}/issue")  # لا يُصدر
+        with session_scope() as s:
+            d = s.get(Doc, qid)
+            assert d.status == "draft" and d.number is None
+            miss = missing_required(d)
+            assert "الرقم الضريبي" in miss and "الرقم الموحد" in miss and "البريد الإلكتروني" in miss
+        # عدد المركبات والباقة ليست إجبارية للعرض؛ نكمل الباقي فيُصدر
+        cl.post(f"/docs/{qid}/fields", data={"name_ar": "مكتمل", "name_en": "Full", "cr": "1", "vat": "2",
+                "unified": "3", "address_ar": "جدة", "phone": "05", "email": "a@b.sa", "rep_ar": "ر"})
+        cl.post(f"/docs/{qid}/issue")
+        with session_scope() as s:
+            assert s.get(Doc, qid).status == "issued"

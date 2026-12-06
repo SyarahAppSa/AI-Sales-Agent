@@ -868,6 +868,11 @@ def doc_issue(did: int, request: Request, user: User = Depends(doc_user), s=Depe
     _need(user, d.kind, "issue")
     if d.status == "issued":
         return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+    from ..docs import missing_required
+    miss = missing_required(d)
+    if miss:
+        flash(request, "لا يمكن الإصدار — أكمل الحقول الإجبارية: " + "، ".join(miss), "err")
+        return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
     d.number = next_number(s, d.kind)
     d.status = "issued"
     d.issued_at = now_utc()

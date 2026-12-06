@@ -206,6 +206,26 @@ def next_number(s, kind: str) -> int:
     return max(base, (mx or 0) + 1)
 
 
+# الحقول الإجبارية في المستند (ما عدا عدد المركبات والباقة). للعقد يُضاف ممثل إنجليزي وتاريخ السريان.
+REQUIRED_PARTY = ["name_ar", "name_en", "cr", "vat", "unified", "address_ar", "phone", "email", "rep_ar"]
+REQUIRED_LABELS = {"name_ar": "اسم الشركة (عربي)", "name_en": "اسم الشركة (إنجليزي)", "cr": "السجل التجاري",
+                   "vat": "الرقم الضريبي", "unified": "الرقم الموحد", "address_ar": "العنوان", "phone": "رقم التواصل",
+                   "email": "البريد الإلكتروني", "rep_ar": "ممثل الشركة في التوقيع", "rep_en": "ممثل الشركة (إنجليزي)",
+                   "effective_date": "تاريخ السريان"}
+
+
+def missing_required(doc) -> list[str]:
+    """أسماء الحقول الإجبارية الناقصة قبل الإصدار (عدد المركبات والباقة غير إجباريين)."""
+    party = doc.party or {}
+    req = list(REQUIRED_PARTY)
+    if doc.kind == "contract":
+        req += ["rep_en"]
+    out = [REQUIRED_LABELS[k] for k in req if not (party.get(k) or "").strip()]
+    if doc.kind == "contract" and not ((doc.fields or {}).get("effective_date") or "").strip():
+        out.append(REQUIRED_LABELS["effective_date"])
+    return out
+
+
 def company_to_party(c) -> dict:
     """تعبئة بيانات الطرف الثاني من عميل في القائمة؛ الحقول الناقصة تبقى فارغة ليكملها الموظف."""
     from .companies import owned_phones

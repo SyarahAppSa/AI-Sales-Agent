@@ -13,20 +13,20 @@
 
 {% if not is_draft %}<div class="card" style="border-color:var(--ok)"><b>مستند صادر.</b> هذه النسخة محفوظة كما صدرت ولا تُعدَّل بنودها. استخدم «طباعة / حفظ PDF» للنسخة الرسمية.</div>{% endif %}
 
-<div class="card"><h2>بيانات الطرفين</h2>
+<div class="card"><h2>بيانات الطرفين <span class="small muted">— الحقول إجبارية قبل الإصدار (عدا عدد المركبات والباقة)</span></h2>
 <form method="post" action="/docs/{{ doc.id }}/fields">
 <div class="grid2">
-  <div class="field"><label>اسم الشركة (عربي)</label><input name="name_ar" value="{{ doc.party.name_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" value="{{ doc.party.name_en }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>السجل التجاري</label><input name="cr" value="{{ doc.party.cr }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>الرقم الضريبي</label><input name="vat" value="{{ doc.party.vat }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>الرقم الموحد</label><input name="unified" value="{{ doc.party.unified }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>العنوان</label><input name="address_ar" value="{{ doc.party.address_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>رقم التواصل</label><input name="phone" value="{{ doc.party.phone }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>البريد الإلكتروني</label><input name="email" value="{{ doc.party.email }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>ممثل الشركة في التوقيع</label><input name="rep_ar" value="{{ doc.party.rep_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  {% if kind == 'contract' %}<div class="field"><label>ممثل الشركة (إنجليزي)</label><input name="rep_en" value="{{ doc.party.rep_en }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
-  <div class="field"><label>تاريخ السريان</label><input name="effective_date" type="date" value="{{ doc.fields.effective_date }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>اسم الشركة (عربي)</label><input name="name_ar" value="{{ doc.party.name_ar }}" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" value="{{ doc.party.name_en }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>السجل التجاري</label><input name="cr" value="{{ doc.party.cr }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>الرقم الضريبي</label><input name="vat" value="{{ doc.party.vat }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>الرقم الموحد</label><input name="unified" value="{{ doc.party.unified }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>العنوان</label><input name="address_ar" value="{{ doc.party.address_ar }}" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>رقم التواصل</label><input name="phone" value="{{ doc.party.phone }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>البريد الإلكتروني</label><input name="email" value="{{ doc.party.email }}" class="ltr" type="email" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>ممثل الشركة في التوقيع</label><input name="rep_ar" value="{{ doc.party.rep_ar }}" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  {% if kind == 'contract' %}<div class="field"><label>ممثل الشركة (إنجليزي)</label><input name="rep_en" value="{{ doc.party.rep_en }}" class="ltr" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>تاريخ السريان</label><input name="effective_date" type="date" value="{{ doc.fields.effective_date }}" required {{ 'disabled' if not (is_draft and can('issue')) }}></div>
   <div class="field"><label>الباقة</label><select name="package" {{ 'disabled' if not (is_draft and can('issue')) }}>{% for k, p in PACKAGES.items() %}<option value="{{ k }}" {{ 'selected' if doc.fields.value and doc.fields.value.package == k }}>{{ p.ar }}</option>{% endfor %}</select></div>
   <div class="field"><label>عدد المركبات</label><input name="vehicles" type="number" value="{{ doc.fields.value.vehicles if doc.fields.value }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
   {% endif %}
