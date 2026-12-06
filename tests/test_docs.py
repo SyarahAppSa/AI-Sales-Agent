@@ -135,17 +135,16 @@ def test_issue_blocked_until_required_fields_filled():
     init_db()
     with TestClient(app, follow_redirects=False) as cl:
         otp_login(cl, ADMIN, "admin")
-        r = cl.post("/quotes/new", data={"name_ar": "ناقص"})  # بيانات ناقصة
+        r = cl.post("/quotes/new", data={"name_ar": ""})  # اسم ناقص
         qid = int(r.headers["location"].rstrip("/").split("/")[-1])
         cl.post(f"/docs/{qid}/issue")  # لا يُصدر
         with session_scope() as s:
             d = s.get(Doc, qid)
             assert d.status == "draft" and d.number is None
             miss = missing_required(d)
-            assert "الرقم الضريبي" in miss and "الرقم الموحد" in miss and "البريد الإلكتروني" in miss
-        # عدد المركبات والباقة ليست إجبارية للعرض؛ نكمل الباقي فيُصدر
-        cl.post(f"/docs/{qid}/fields", data={"name_ar": "مكتمل", "name_en": "Full", "cr": "1", "vat": "2",
-                "unified": "3", "address_ar": "جدة", "phone": "05", "email": "a@b.sa", "rep_ar": "ر"})
+            assert miss == ["اسم الشركة (عربي)"]  # عرض السعر: اسم الشركة فقط
+        # عرض السعر: يكفي اسم الشركة فيُصدر
+        cl.post(f"/docs/{qid}/fields", data={"name_ar": "مكتمل"})
         cl.post(f"/docs/{qid}/issue")
         with session_scope() as s:
             assert s.get(Doc, qid).status == "issued"

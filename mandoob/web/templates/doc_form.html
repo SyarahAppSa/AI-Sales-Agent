@@ -16,17 +16,17 @@
     <p class="small muted">عند الاختيار تُعبّأ الحقول المتوفرة تلقائيًا، وتكمل الناقص يدويًا.</p></div>
   <input type="hidden" name="company_id" id="company_id" value="{{ party.company_id or '' }}">
 
-  <h3 style="margin-top:16px">بيانات الطرف الثاني (العميل) <span class="small muted">— كلها إجبارية</span></h3>
+  <h3 style="margin-top:16px">بيانات الطرف الثاني (العميل) <span class="small muted">— {{ 'كلها إجبارية' if kind == 'contract' else 'اسم الشركة فقط إجباري' }}</span></h3>
   <div class="grid2">
     <div class="field"><label>اسم الشركة (عربي)</label><input name="name_ar" id="f_name_ar" value="{{ party.name_ar }}" required></div>
-    <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" id="f_name_en" value="{{ party.name_en }}" class="ltr" required></div>
-    <div class="field"><label>السجل التجاري</label><input name="cr" id="f_cr" value="{{ party.cr }}" class="ltr" required></div>
-    <div class="field"><label>الرقم الضريبي</label><input name="vat" id="f_vat" value="{{ party.vat }}" class="ltr" required></div>
-    <div class="field"><label>الرقم الموحد</label><input name="unified" id="f_unified" value="{{ party.unified }}" class="ltr" required></div>
-    <div class="field"><label>العنوان</label><input name="address_ar" id="f_address_ar" value="{{ party.address_ar }}" required></div>
-    <div class="field"><label>رقم التواصل</label><input name="phone" id="f_phone" value="{{ party.phone }}" class="ltr" required></div>
-    <div class="field"><label>البريد الإلكتروني</label><input name="email" id="f_email" value="{{ party.email }}" class="ltr" type="email" required></div>
-    <div class="field"><label>اسم ممثل الشركة في التوقيع</label><input name="rep_ar" id="f_rep_ar" value="{{ party.rep_ar }}" required></div>
+    <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" id="f_name_en" value="{{ party.name_en }}" class="ltr" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>السجل التجاري</label><input name="cr" id="f_cr" value="{{ party.cr }}" class="ltr" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>الرقم الضريبي</label><input name="vat" id="f_vat" value="{{ party.vat }}" class="ltr" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>الرقم الموحد</label><input name="unified" id="f_unified" value="{{ party.unified }}" class="ltr" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>العنوان</label><input name="address_ar" id="f_address_ar" value="{{ party.address_ar }}" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>رقم التواصل</label><input name="phone" id="f_phone" value="{{ party.phone }}" class="ltr" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>البريد الإلكتروني</label><input name="email" id="f_email" value="{{ party.email }}" class="ltr" type="email" {{ 'required' if kind == 'contract' }}></div>
+    <div class="field"><label>اسم ممثل الشركة في التوقيع</label><input name="rep_ar" id="f_rep_ar" value="{{ party.rep_ar }}" {{ 'required' if kind == 'contract' }}></div>
     {% if kind == 'contract' %}<div class="field"><label>ممثل الشركة (إنجليزي)</label><input name="rep_en" id="f_rep_en" value="{{ party.rep_en }}" class="ltr" required></div>{% endif %}
   </div>
 

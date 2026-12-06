@@ -217,9 +217,10 @@ REQUIRED_LABELS = {"name_ar": "اسم الشركة (عربي)", "name_en": "اس
 def missing_required(doc) -> list[str]:
     """أسماء الحقول الإجبارية الناقصة قبل الإصدار (عدد المركبات والباقة غير إجباريين)."""
     party = doc.party or {}
-    req = list(REQUIRED_PARTY)
-    if doc.kind == "contract":
-        req += ["rep_en"]
+    if doc.kind == "quote":
+        req = ["name_ar"]  # عرض السعر: اسم الشركة فقط إجباري
+    else:
+        req = list(REQUIRED_PARTY) + ["rep_en"]
     out = [REQUIRED_LABELS[k] for k in req if not (party.get(k) or "").strip()]
     if doc.kind == "contract" and not ((doc.fields or {}).get("effective_date") or "").strip():
         out.append(REQUIRED_LABELS["effective_date"])
