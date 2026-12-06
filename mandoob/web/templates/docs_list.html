@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block title %}{{ klabel }} — المندوب الذكي لسيارة اب{% endblock %}{% block content %}
+<div class="top"><div><h1>{{ 'العقود' if kind == 'contract' else 'عروض الأسعار' }}</h1>
+<p class="sub" style="margin:0">المستندات الرسمية بهوية سيارة آب — رقم تلقائي عند الإصدار، والنسخة الصادرة تُحفظ كما صدرت.</p></div>
+{% if can('issue') %}<div class="row"><a class="btn p" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}/new">+ {{ 'عقد جديد' if kind == 'contract' else 'عرض سعر جديد' }}</a></div>{% endif %}</div>
+
+<div class="card"><div class="tablewrap"><table>
+<tr><th>#</th><th>{{ 'رقم العقد' if kind == 'contract' else 'رقم العرض' }}</th><th>العميل</th>
+{% if kind == 'contract' %}<th>اللغة</th>{% else %}<th>المبلغ النهائي</th>{% endif %}
+<th>تاريخ الإصدار</th><th>الموظف</th><th>الحالة</th><th></th></tr>
+{% for d in rows %}{% set f = docfmt(d) %}
+<tr><td class="muted">{{ loop.index }}</td>
+  <td><b dir="ltr">{{ d.number or '—' }}</b></td>
+  <td>{{ d.party.name_ar or d.party.name_en or '—' }}</td>
+  {% if kind == 'contract' %}<td>{{ 'عربي' if d.lang == 'ar' else 'إنجليزي' }}</td>
+  {% else %}<td dir="ltr">{{ '%.2f ر.س'|format(f.amount) if f.amount is not none else '—' }}</td>{% endif %}
+  <td>{{ fmt(d.issued_at) if d.issued_at else '—' }}</td>
+  <td>{{ d.issued_by_name or d.created_by_name }}</td>
+  <td><span class="pill {{ 'ok' if d.status == 'issued' else 'warn' }}">{{ STATUS[d.status] }}</span></td>
+  <td><a class="btn sm" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}/{{ d.id }}">فتح</a></td></tr>
+{% else %}<tr><td colspan="8" class="muted">لا توجد مستندات بعد.{% if can('issue') %} ابدأ بإنشاء {{ 'عقد' if kind == 'contract' else 'عرض سعر' }}.{% endif %}</td></tr>{% endfor %}
+</table></div></div>
+{% endblock %}

@@ -629,6 +629,50 @@ class Setting(Base):
     value: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
+class Doc(Base):
+    """عقد أو عرض سعر. الطرف الثاني محفوظ كلقطة (party)؛ عند الإصدار يُجمّد النص الكامل في snapshot."""
+    __tablename__ = "docs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12), index=True)        # contract / quote
+    number: Mapped[Optional[int]] = mapped_column(Integer, index=True)  # يُعطى عند الإصدار (تسلسل مستقل لكل نوع)
+    status: Mapped[str] = mapped_column(String(12), default="draft")  # draft / issued
+    lang: Mapped[str] = mapped_column(String(2), default="ar")        # ar / en (العقد ثنائي اللغة؛ اللغة تحدد العنونة الأساسية)
+    company_id: Mapped[Optional[int]] = mapped_column(ForeignKey("companies.id"))
+    party: Mapped[dict] = mapped_column(JSON, default=dict)           # بيانات الطرف الثاني (من عميل أو يدوي)
+    fields: Mapped[dict] = mapped_column(JSON, default=dict)          # حقول منظمة: تاريخ السريان/الباقة/المركبات/القيمة...
+    linked_quote_id: Mapped[Optional[int]] = mapped_column(ForeignKey("docs.id"))  # عقد مُنشأ من عرض سعر
+    snapshot: Mapped[Optional[dict]] = mapped_column(JSON)            # النسخة المجمّدة وقت الإصدار (HTML + بيانات)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    created_by_name: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    issued_by_name: Mapped[Optional[str]] = mapped_column(String(120))
+    issued_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    items: Mapped[list["DocItem"]] = relationship(back_populates="doc", order_by="DocItem.position",
+                                                  cascade="all, delete-orphan")
+
+
+class DocItem(Base):
+    """بند مستقل داخل مستند: للعقد = بند/مادة (عنوان + أسطر عربي/إنجليزي)، للعرض = سطر (منتج/كمية/سعر)."""
+    __tablename__ = "doc_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("docs.id"), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)            # عقد: {title_ar,title_en,ar[],en[],annex?} — عرض: {product,qty,unit_price}
+    doc: Mapped["Doc"] = relationship(back_populates="items")
+
+
+class DocLog(Base):
+    """سجل عمليات المستند: إنشاء/تعديل بند/إضافة/حذف/إصدار/طباعة — باسم الموظف ووقته. لا يُحذف."""
+    __tablename__ = "doc_logs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(ForeignKey("docs.id"), index=True)
+    action: Mapped[str] = mapped_column(String(20))  # create/edit_item/add_item/delete_item/issue/print
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    user_name: Mapped[str] = mapped_column(String(120), default="")
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 class JobLock(Base):
     """قفل بسيط لمنع تشغيل المهمة نفسها مرتين بالتوازي."""
     __tablename__ = "job_locks"

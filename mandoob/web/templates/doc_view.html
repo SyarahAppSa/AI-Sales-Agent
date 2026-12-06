@@ -1,0 +1,119 @@
+{% extends "base.html" %}{% block title %}{{ klabel }} {{ doc.number or '(مسودة)' }} — سيارة اب{% endblock %}{% block content %}
+{% set is_draft = doc.status == 'draft' %}
+<div class="top"><div>
+  <h1>{{ klabel }} {% if doc.number %}<span dir="ltr">#{{ doc.number }}</span>{% else %}<span class="muted">(مسودة)</span>{% endif %}
+    <span class="pill {{ 'ok' if doc.status == 'issued' else 'warn' }}">{{ STATUS[doc.status] }}</span></h1>
+  <p class="sub" style="margin:0">{{ doc.party.name_ar or doc.party.name_en or '—' }} · أنشأه {{ doc.created_by_name }}{% if doc.issued_at %} · صدر {{ fmt(doc.issued_at) }} بواسطة {{ doc.issued_by_name }}{% endif %}</p></div>
+<div class="row">
+  <a class="btn" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}">رجوع</a>
+  {% if can('print') %}<a class="btn" href="/docs/{{ doc.id }}/print" target="_blank">طباعة / حفظ PDF</a>{% endif %}
+  {% if is_draft and can('issue') %}<form method="post" action="/docs/{{ doc.id }}/issue" onsubmit="return confirm('بعد الإصدار يُعطى رقمًا رسميًا وتُحفظ النسخة كما هي ولا تُعدَّل. متابعة؟')" style="margin:0"><button class="btn p">إصدار رسمي</button></form>{% endif %}
+  {% if kind == 'quote' and doc.status == 'issued' and can('view') %}<a class="btn" href="/contracts/new?from_quote={{ doc.id }}{% if doc.company_id %}&company={{ doc.company_id }}{% endif %}">إنشاء عقد من هذا العرض</a>{% endif %}
+</div></div>
+
+{% if not is_draft %}<div class="card" style="border-color:var(--ok)"><b>مستند صادر.</b> هذه النسخة محفوظة كما صدرت ولا تُعدَّل بنودها. استخدم «طباعة / حفظ PDF» للنسخة الرسمية.</div>{% endif %}
+
+<div class="card"><h2>بيانات الطرفين</h2>
+<form method="post" action="/docs/{{ doc.id }}/fields">
+<div class="grid2">
+  <div class="field"><label>اسم الشركة (عربي)</label><input name="name_ar" value="{{ doc.party.name_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" value="{{ doc.party.name_en }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>السجل التجاري</label><input name="cr" value="{{ doc.party.cr }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>الرقم الضريبي</label><input name="vat" value="{{ doc.party.vat }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>الرقم الموحد</label><input name="unified" value="{{ doc.party.unified }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>العنوان</label><input name="address_ar" value="{{ doc.party.address_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>رقم التواصل</label><input name="phone" value="{{ doc.party.phone }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>البريد الإلكتروني</label><input name="email" value="{{ doc.party.email }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>ممثل الشركة في التوقيع</label><input name="rep_ar" value="{{ doc.party.rep_ar }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  {% if kind == 'contract' %}<div class="field"><label>ممثل الشركة (إنجليزي)</label><input name="rep_en" value="{{ doc.party.rep_en }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>تاريخ السريان</label><input name="effective_date" type="date" value="{{ doc.fields.effective_date }}" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  <div class="field"><label>الباقة</label><select name="package" {{ 'disabled' if not (is_draft and can('issue')) }}>{% for k, p in PACKAGES.items() %}<option value="{{ k }}" {{ 'selected' if doc.fields.value and doc.fields.value.package == k }}>{{ p.ar }}</option>{% endfor %}</select></div>
+  <div class="field"><label>عدد المركبات</label><input name="vehicles" type="number" value="{{ doc.fields.value.vehicles if doc.fields.value }}" class="ltr" {{ 'disabled' if not (is_draft and can('issue')) }}></div>
+  {% endif %}
+</div>
+{% if is_draft and can('issue') %}<button class="btn" style="margin-top:8px">حفظ البيانات</button>{% endif %}
+</form>
+<p class="small muted" style="margin-top:8px">الطرف الأول (سيارة آب) يُعبّأ من القالب: {{ FIRST_PARTY.name_ar }} — س.ت {{ FIRST_PARTY.cr }} — ض {{ FIRST_PARTY.vat }}.</p>
+</div>
+
+{% if kind == 'contract' %}
+<div class="card"><div class="head2"><h2>قيمة العقد</h2></div>
+{% set v = doc.fields.value %}{% if v %}<p>الباقة <b>{{ v.package_ar }}</b> · <b dir="ltr">{{ v.vehicles }}</b> مركبة · <b dir="ltr">{{ v.unit_excl }}</b> ريال/مركبة قبل الضريبة · الإجمالي قبل الضريبة <b dir="ltr">{{ '%.2f'|format(v.subtotal_excl) }}</b> · ضريبة <b dir="ltr">{{ '%.2f'|format(v.vat) }}</b> · <b dir="ltr">الإجمالي {{ '%.2f'|format(v.total) }} ر.س</b></p>{% endif %}</div>
+
+<div class="card"><div class="head2"><h2>بنود العقد ({{ doc.items|length }})</h2></div>
+<p class="small muted">كل بند مستقل. أزرار الحذف/التعديل/الإضافة تظهر حسب صلاحياتك.</p>
+{% for it in doc.items %}
+<div class="doc-clause"><div class="dc-head"><b>{{ it.data.title_ar }}</b>
+  {% if is_draft %}<span class="row" style="gap:6px">
+    {% if can('item_edit') %}<button class="btn sm" type="button" onclick="document.getElementById('ed{{ it.id }}').hidden=!document.getElementById('ed{{ it.id }}').hidden">تعديل</button>{% endif %}
+    {% if can('item_delete') %}<form method="post" action="/docs/{{ doc.id }}/item/{{ it.id }}/delete" onsubmit="return confirm('حذف هذا البند؟')" style="margin:0"><button class="btn sm" style="background:var(--err-soft);color:var(--err)">حذف</button></form>{% endif %}
+  </span>{% endif %}</div>
+  <ul class="small">{% for ln in it.data.ar %}<li>{{ ln }}</li>{% endfor %}</ul>
+  {% if is_draft and can('item_edit') %}<div id="ed{{ it.id }}" hidden><form method="post" action="/docs/{{ doc.id }}/item/{{ it.id }}/edit">
+    <div class="field"><label>العنوان (عربي)</label><input name="title_ar" value="{{ it.data.title_ar }}"></div>
+    <div class="field"><label>العنوان (إنجليزي)</label><input name="title_en" value="{{ it.data.title_en }}" class="ltr"></div>
+    <div class="field"><label>النص العربي (كل سطر بند)</label><textarea name="body_ar" rows="4">{{ it.data.ar|join('\n') }}</textarea></div>
+    <div class="field"><label>النص الإنجليزي (كل سطر بند)</label><textarea name="body_en" rows="4" class="ltr">{{ it.data.en|join('\n') }}</textarea></div>
+    <button class="btn p sm">حفظ البند</button></form></div>{% endif %}
+</div>
+{% endfor %}
+{% if is_draft and can('item_add') %}
+<details class="doc-add"><summary class="btn sm">+ إضافة بند</summary>
+<form method="post" action="/docs/{{ doc.id }}/item/add" style="margin-top:8px">
+  <div class="field"><label>العنوان (عربي)</label><input name="title_ar" required></div>
+  <div class="field"><label>العنوان (إنجليزي)</label><input name="title_en" class="ltr"></div>
+  <div class="field"><label>النص العربي (كل سطر بند)</label><textarea name="body_ar" rows="3"></textarea></div>
+  <div class="field"><label>النص الإنجليزي (كل سطر بند)</label><textarea name="body_en" rows="3" class="ltr"></textarea></div>
+  <button class="btn p sm">إضافة</button></form></details>{% endif %}
+</div>
+
+{% else %}
+<div class="card"><div class="head2"><h2>بنود عرض السعر</h2></div>
+<div class="tablewrap"><table>
+<tr><th>المنتج/الخدمة</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th>{% if is_draft %}<th></th>{% endif %}</tr>
+{% for it in totals['items'] %}
+<tr>
+  {% if is_draft and can('item_edit') %}
+  <td><form method="post" action="/docs/{{ doc.id }}/item/{{ doc.items[loop.index0].id }}/edit" class="qrow">
+    <input name="product" value="{{ it.product }}"></td>
+    <td><input name="qty" type="number" step="any" value="{{ it.qty }}" class="ltr" style="width:70px"></td>
+    <td><input name="unit_price" type="number" step="any" value="{{ it.unit_price }}" class="ltr" style="width:90px"></td>
+    <td dir="ltr">{{ '%.2f'|format(it.line_total) }}</td>
+    <td class="row" style="gap:4px"><button class="btn sm p">حفظ</button></form>
+    {% if can('item_delete') %}<form method="post" action="/docs/{{ doc.id }}/item/{{ doc.items[loop.index0].id }}/delete" onsubmit="return confirm('حذف السطر؟')" style="margin:0"><button class="btn sm" style="background:var(--err-soft);color:var(--err)">حذف</button></form>{% endif %}</td>
+  {% else %}
+  <td>{{ it.product }}</td><td dir="ltr">{{ it.qty }}</td><td dir="ltr">{{ '%.2f'|format(it.unit_price) }}</td><td dir="ltr">{{ '%.2f'|format(it.line_total) }}</td>{% if is_draft %}<td></td>{% endif %}
+  {% endif %}
+</tr>
+{% endfor %}
+</table></div>
+{% if is_draft and can('item_add') %}
+<form method="post" action="/docs/{{ doc.id }}/item/add" class="row" style="gap:8px;align-items:end;margin-top:8px">
+  <div class="field" style="flex:1"><label>منتج/خدمة</label>
+    <input name="product" list="pb" required><datalist id="pb">{% for p in PRICEBOOK %}<option value="{{ p.name }}">{% endfor %}</datalist></div>
+  <div class="field"><label>الكمية</label><input name="qty" type="number" step="any" value="1" class="ltr" style="width:80px"></div>
+  <div class="field"><label>سعر الوحدة</label><input name="unit_price" type="number" step="any" value="0" class="ltr" style="width:100px"></div>
+  <button class="btn p">إضافة سطر</button></form>
+<p class="small muted">أسعار الوحدات المعتمدة: {% for p in PRICEBOOK %}{{ p.name }} ({{ '%.0f'|format(p.unit_price) }}){{ '، ' if not loop.last }}{% endfor %}. تغيير السعر يتطلب صلاحية «تعديل البنود».</p>{% endif %}
+<div class="qtot"><div>الإجمالي قبل الضريبة <b dir="ltr">{{ '%.2f'|format(totals.subtotal) }}</b></div>
+  <div>ضريبة القيمة المضافة (15%) <b dir="ltr">{{ '%.2f'|format(totals.vat) }}</b></div>
+  <div class="big">السعر النهائي <b dir="ltr">{{ '%.2f'|format(totals.total) }} ر.س</b></div></div>
+</div>
+{% endif %}
+
+{% if user.role == 'admin' and discrepancies %}
+<div class="card" style="border-color:var(--warn)"><h2>⚠️ اختلافات في القالب تحتاج اعتمادك</h2>
+<p class="small muted">القيم التالية مختلفة بين موضعين في ملف Word. المعتمد حاليًا هو قيمة المتن؛ قل لي القيمة الصحيحة لأثبّتها.</p>
+<ul>{% for x in discrepancies %}<li><b>{{ x.field }}:</b> {{ x.a[0] }} = <span dir="ltr">{{ x.a[1] }}</span> · {{ x.b[0] }} = <span dir="ltr">{{ x.b[1] }}</span></li>{% endfor %}</ul></div>
+{% endif %}
+
+<div class="card"><h2>السجل</h2>
+<div class="tablewrap"><table><tr><th>العملية</th><th>الموظف</th><th>التفاصيل</th><th>الوقت</th></tr>
+{% set ACT = {'create':'إنشاء','edit_item':'تعديل بند','add_item':'إضافة بند','delete_item':'حذف بند','issue':'إصدار','print':'طباعة'} %}
+{% for l in logs %}<tr><td>{{ ACT.get(l.action, l.action) }}</td><td>{{ l.user_name }}</td><td class="small muted">{{ l.detail }}</td><td>{{ fmt(l.at) }}</td></tr>{% endfor %}
+</table></div></div>
+
+<style>.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:640px){.grid2{grid-template-columns:1fr}}
+.doc-clause{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:8px 0}.dc-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.qrow{display:contents}.qtot{margin-top:12px;text-align:end}.qtot .big{font-size:18px;margin-top:4px}.doc-add{margin-top:8px}</style>
+{% endblock %}

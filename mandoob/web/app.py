@@ -240,7 +240,16 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
                                                       "wm": _watermark(user) if user is not None and user.role != "admin" else "",
                                                       "voice_on": settings.voice_calls_enabled,
                                                       "outreach_on": settings.auto_outreach_enabled,
+                                                      "can_contract_view": _can_doc_view(user, "contract"),
+                                                      "can_quote_view": _can_doc_view(user, "quote"),
                                                       "path": request.url.path, **ctx})
+
+
+def _can_doc_view(user, kind) -> bool:
+    if user is None:
+        return False
+    from ..docs import can_doc
+    return can_doc(user, kind, "view")
 
 
 def _can_team_report(s, user) -> bool:
@@ -608,6 +617,306 @@ def _lb_board(s, user, key):
     from ..leaderboard import board
     from ..team_report import can_view
     return board(s, user, key) if can_view(s, user) else None
+
+
+# ---------------------------------------------------------------- العقود وعروض الأسعار
+
+def doc_user(request: Request, s=Depends(get_db, scope="function")) -> User:
+    """العقود/العروض متاحة من بوابتي الإدارة والموظفين حسب الصلاحيات."""
+    user = _session_user(request, s, "admin") or _session_user(request, s, "staff")
+    if user is None:
+        raise LoginRequired("/portal/login" if request.session.get("portal") == "staff" else "/admin/login")
+    return user
+
+
+def _need(user, kind, action):
+    from ..docs import KINDS, can_doc
+    if not can_doc(user, kind, action):
+        raise HTTPException(403, f"لا تملك صلاحية «{action}» على {KINDS.get(kind, kind)}")
+
+
+def _doc_log(s, doc, user, action, detail=""):
+    from ..models import DocLog
+    s.add(DocLog(doc_id=doc.id, action=action, user_id=user.id, user_name=user.name, detail=detail[:300]))
+
+
+def _doc_or_404(s, kind, did):
+    from ..models import Doc
+    d = s.get(Doc, did)
+    if d is None or d.kind != kind:
+        raise HTTPException(404)
+    return d
+
+
+@app.get("/contracts", response_class=HTMLResponse)
+@app.get("/quotes", response_class=HTMLResponse)
+def docs_list(request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import KINDS, STATUS, can_doc
+    kind = "contract" if request.url.path.startswith("/contracts") else "quote"
+    _need(user, kind, "view")
+    from ..models import Doc
+    rows = list(s.scalars(select(Doc).where(Doc.kind == kind).order_by(Doc.created_at.desc()).limit(300)))
+    return render(request, "docs_list.html", user, s, kind=kind, klabel=KINDS[kind], rows=rows, STATUS=STATUS,
+                  can=lambda a: can_doc(user, kind, a), docfmt=_docfmt)
+
+
+def _docfmt(d) -> dict:
+    from ..docs import quote_totals
+    out = {"amount": None}
+    if d.kind == "quote":
+        t = (d.snapshot or {}).get("totals") if d.status == "issued" else quote_totals([i.data for i in d.items])
+        out["amount"] = (t or {}).get("total")
+    return out
+
+
+@app.get("/contracts/new", response_class=HTMLResponse)
+@app.get("/quotes/new", response_class=HTMLResponse)
+def docs_new(request: Request, company: int = 0, from_quote: int = 0, user: User = Depends(doc_user),
+             s=Depends(get_db, scope="function")):
+    from ..docs import KINDS, PACKAGES, PRICEBOOK, company_to_party, empty_party
+    kind = "contract" if request.url.path.startswith("/contracts") else "quote"
+    _need(user, kind, "issue")
+    picked = None
+    if company:
+        c = s.get(Company, company)
+        if c is not None and can_view_company(s, user, c):
+            picked = company_to_party(c)
+    # قائمة العملاء المسموح بها لهذا الموظف للاختيار منها
+    from ..permissions import visible_owner_ids
+    ids = visible_owner_ids(s, user)
+    cq = select(Company.id, Company.name, Company.city).where(Company.is_test.is_(False))
+    if ids is not None:
+        cq = cq.where(Company.owner_id.in_(ids))
+    companies = s.execute(cq.order_by(Company.name).limit(1000)).all()
+    return render(request, "doc_form.html", user, s, kind=kind, klabel=KINDS[kind], doc=None,
+                  party=picked or empty_party(), companies=companies, PACKAGES=PACKAGES, PRICEBOOK=PRICEBOOK,
+                  from_quote=from_quote)
+
+
+@app.post("/contracts/new")
+@app.post("/quotes/new")
+async def docs_create(request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import PACKAGES, contract_value, empty_party
+    from ..models import Doc, DocItem
+    kind = "contract" if request.url.path.startswith("/contracts") else "quote"
+    _need(user, kind, "issue")
+    form = await request.form()
+    party = empty_party()
+    for k in party:
+        if k != "company_id":
+            party[k] = (form.get(k) or "").strip()
+    cid = form.get("company_id")
+    party["company_id"] = int(cid) if cid and cid.isdigit() else None
+    lang = "en" if form.get("lang") == "en" else "ar"
+    d = Doc(kind=kind, status="draft", lang=lang, company_id=party["company_id"], party=party,
+            created_by=user.id, created_by_name=user.name, fields={})
+    if kind == "contract":
+        veh = int(form.get("vehicles") or 0)
+        pkg = form.get("package") if form.get("package") in PACKAGES else "silver"
+        d.fields = {"effective_date": (form.get("effective_date") or "").strip(),
+                    "value": contract_value(veh, pkg)}
+        s.add(d)
+        s.flush()
+        _seed_contract_items(s, d)
+        fq = form.get("from_quote")
+        if fq and fq.isdigit():
+            q = s.get(Doc, int(fq))
+            if q is not None and q.kind == "quote" and q.status == "issued":
+                d.linked_quote_id = q.id
+    else:
+        s.add(d)
+        s.flush()  # عرض السعر يبدأ بلا بنود؛ يضيفها الموظف
+    _doc_log(s, d, user, "create", f"إنشاء مسودة {kind}")
+    return back(f"/{'contracts' if kind == 'contract' else 'quotes'}/{d.id}")
+
+
+def _seed_contract_items(s, d):
+    from ..docs import CONTRACT_CLAUSES
+    from ..models import DocItem
+    for i, cl in enumerate(CONTRACT_CLAUSES):
+        s.add(DocItem(doc_id=d.id, position=i, data={"title_ar": cl["title_ar"], "title_en": cl["title_en"],
+                                                     "ar": list(cl["ar"]), "en": list(cl["en"])}))
+
+
+@app.get("/contracts/{did}", response_class=HTMLResponse)
+@app.get("/quotes/{did}", response_class=HTMLResponse)
+def doc_view(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import (FIRST_PARTY, KINDS, PACKAGES, PRICEBOOK, STATUS, TEMPLATE_DISCREPANCIES,
+                        can_doc, quote_totals)
+    from ..models import DocLog
+    kind = "contract" if request.url.path.startswith("/contracts") else "quote"
+    _need(user, kind, "view")
+    d = _doc_or_404(s, kind, did)
+    totals = quote_totals([i.data for i in d.items]) if kind == "quote" else None
+    logs = list(s.scalars(select(DocLog).where(DocLog.doc_id == d.id).order_by(DocLog.id.desc()).limit(40)))
+    return render(request, "doc_view.html", user, s, kind=kind, klabel=KINDS[kind], doc=d, totals=totals,
+                  STATUS=STATUS, FIRST_PARTY=FIRST_PARTY, PACKAGES=PACKAGES, PRICEBOOK=PRICEBOOK, logs=logs,
+                  discrepancies=TEMPLATE_DISCREPANCIES, can=lambda a: can_doc(user, kind, a))
+
+
+@app.post("/docs/{did}/item/add")
+async def doc_item_add(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..models import Doc, DocItem
+    d = s.get(Doc, did)
+    if d is None:
+        raise HTTPException(404)
+    _need(user, d.kind, "item_add")
+    if d.status != "draft":
+        raise HTTPException(400, "لا يمكن تعديل مستند صادر")
+    form = await request.form()
+    pos = (max([i.position for i in d.items]) + 1) if d.items else 0
+    if d.kind == "quote":
+        data = {"product": (form.get("product") or "").strip(), "qty": float(form.get("qty") or 0),
+                "unit_price": float(form.get("unit_price") or 0)}
+    else:
+        data = {"title_ar": (form.get("title_ar") or "بند جديد").strip(), "title_en": (form.get("title_en") or "New clause").strip(),
+                "ar": [x.strip() for x in (form.get("body_ar") or "").split("\n") if x.strip()],
+                "en": [x.strip() for x in (form.get("body_en") or "").split("\n") if x.strip()]}
+    s.add(DocItem(doc_id=d.id, position=pos, data=data))
+    _doc_log(s, d, user, "add_item", data.get("product") or data.get("title_ar", ""))
+    return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+
+
+@app.post("/docs/{did}/item/{iid}/edit")
+async def doc_item_edit(did: int, iid: int, request: Request, user: User = Depends(doc_user),
+                        s=Depends(get_db, scope="function")):
+    from ..models import Doc, DocItem
+    d = s.get(Doc, did)
+    it = s.get(DocItem, iid)
+    if d is None or it is None or it.doc_id != d.id:
+        raise HTTPException(404)
+    _need(user, d.kind, "item_edit")
+    if d.status != "draft":
+        raise HTTPException(400, "لا يمكن تعديل مستند صادر")
+    form = await request.form()
+    data = dict(it.data or {})
+    if d.kind == "quote":
+        for k in ("product",):
+            if form.get(k) is not None:
+                data[k] = form.get(k).strip()
+        for k in ("qty", "unit_price"):
+            if form.get(k) is not None:
+                data[k] = float(form.get(k) or 0)
+    else:
+        if form.get("title_ar") is not None:
+            data["title_ar"] = form.get("title_ar").strip()
+        if form.get("title_en") is not None:
+            data["title_en"] = form.get("title_en").strip()
+        if form.get("body_ar") is not None:
+            data["ar"] = [x.strip() for x in form.get("body_ar").split("\n") if x.strip()]
+        if form.get("body_en") is not None:
+            data["en"] = [x.strip() for x in form.get("body_en").split("\n") if x.strip()]
+    it.data = data
+    _doc_log(s, d, user, "edit_item", data.get("product") or data.get("title_ar", ""))
+    return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+
+
+@app.post("/docs/{did}/item/{iid}/delete")
+def doc_item_delete(did: int, iid: int, request: Request, user: User = Depends(doc_user),
+                    s=Depends(get_db, scope="function")):
+    from ..models import Doc, DocItem
+    d = s.get(Doc, did)
+    it = s.get(DocItem, iid)
+    if d is None or it is None or it.doc_id != d.id:
+        raise HTTPException(404)
+    _need(user, d.kind, "item_delete")
+    if d.status != "draft":
+        raise HTTPException(400, "لا يمكن تعديل مستند صادر")
+    lbl = (it.data or {}).get("product") or (it.data or {}).get("title_ar", "")
+    s.delete(it)
+    _doc_log(s, d, user, "delete_item", lbl)
+    return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+
+
+@app.post("/docs/{did}/fields")
+async def doc_fields(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import PACKAGES, contract_value, empty_party
+    from ..models import Doc
+    d = s.get(Doc, did)
+    if d is None:
+        raise HTTPException(404)
+    _need(user, d.kind, "issue")
+    if d.status != "draft":
+        raise HTTPException(400, "لا يمكن تعديل مستند صادر")
+    form = await request.form()
+    party = dict(d.party or empty_party())
+    for k in party:
+        if k != "company_id" and form.get(k) is not None:
+            party[k] = form.get(k).strip()
+    d.party = party
+    if form.get("lang") in ("ar", "en"):
+        d.lang = form.get("lang")
+    if d.kind == "contract":
+        f = dict(d.fields or {})
+        if form.get("effective_date") is not None:
+            f["effective_date"] = form.get("effective_date").strip()
+        veh = int(form.get("vehicles") or (f.get("value") or {}).get("vehicles") or 0)
+        pkg = form.get("package") if form.get("package") in PACKAGES else (f.get("value") or {}).get("package", "silver")
+        f["value"] = contract_value(veh, pkg)
+        d.fields = f
+    flash(request, "حُفظت البيانات")
+    return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+
+
+@app.post("/docs/{did}/issue")
+def doc_issue(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import next_number
+    from ..models import Doc
+    d = s.get(Doc, did)
+    if d is None:
+        raise HTTPException(404)
+    _need(user, d.kind, "issue")
+    if d.status == "issued":
+        return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+    d.number = next_number(s, d.kind)
+    d.status = "issued"
+    d.issued_at = now_utc()
+    d.issued_by_name = user.name
+    d.snapshot = _build_snapshot(s, d)
+    _doc_log(s, d, user, "issue", f"رقم {d.number}")
+    flash(request, f"صدر {('العقد' if d.kind == 'contract' else 'عرض السعر')} رقم {d.number}")
+    return back(f"/{'contracts' if d.kind == 'contract' else 'quotes'}/{d.id}")
+
+
+def _build_snapshot(s, d):
+    """تجميد النص الكامل وقت الإصدار: بيانات + HTML الرسمي الذي يُطبع لاحقًا."""
+    from ..docs import quote_totals
+    ctx = _print_context(s, d)
+    html = templates.get_template(f"print_{d.kind}.html").render(ctx)
+    snap = {"html": html, "party": d.party, "fields": d.fields, "number": d.number,
+            "issued_at": now_utc().isoformat(), "items": [i.data for i in d.items]}
+    if d.kind == "quote":
+        snap["totals"] = quote_totals([i.data for i in d.items])
+    return snap
+
+
+def _print_context(s, d):
+    from ..docs import (CONTRACT_ANNEXES, FIRST_PARTY, QUOTE_FEATURES, VAT_RATE, quote_totals)
+    from ..timeutil import to_riyadh
+    base = {"d": d, "fp": FIRST_PARTY, "party": d.party, "fields": d.fields, "lang": d.lang,
+            "items": [i.data for i in d.items], "number": d.number, "VAT_RATE": VAT_RATE,
+            "issued": to_riyadh(d.issued_at) if d.issued_at else None, "static_base": ""}
+    if d.kind == "contract":
+        base["annexes"] = CONTRACT_ANNEXES
+    else:
+        base["totals"] = quote_totals([i.data for i in d.items])
+        base["features"] = QUOTE_FEATURES
+    return base
+
+
+@app.get("/docs/{did}/print", response_class=HTMLResponse)
+def doc_print(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..models import Doc
+    d = s.get(Doc, did)
+    if d is None:
+        raise HTTPException(404)
+    _need(user, d.kind, "print")  # التحقق في الخادم حتى عند فتح الرابط مباشرة
+    _doc_log(s, d, user, "print", f"رقم {d.number or '—'}")
+    if d.status == "issued" and d.snapshot and d.snapshot.get("html"):
+        html = d.snapshot["html"]  # النسخة المجمّدة كما صدرت
+    else:
+        html = templates.get_template(f"print_{d.kind}.html").render(_print_context(s, d))
+    return HTMLResponse(html)
 
 
 # ---------------------------------------------------------------- العملاء المحتملون
@@ -3271,11 +3580,15 @@ def weekly_report_page(request: Request, day: str = "", user: User = Depends(req
 # ---------------------------------------------------------------- الموظفون والصلاحيات (بوابة الإدارة)
 
 def _perm_form(form) -> tuple[str, str, dict]:
+    from ..docs import doc_perms
     from ..permissions import ACTION_PERMS, DATA_PERMS, PROFILES
+    # صلاحيات العقود والعروض مستقلة عن إعداد المبيعات: تُقرأ دائمًا من النموذج (تبدأ مغلقة)
+    doc_sel = {k: form.get(k) == "on" for k in doc_perms()}
     profile = form.get("profile") or "sales_rep"
     if profile in PROFILES and profile != "custom" and not form.get("customize"):
-        return profile, PROFILES[profile]["scope"], dict(PROFILES[profile]["perms"])
+        return profile, PROFILES[profile]["scope"], {**dict(PROFILES[profile]["perms"]), **doc_sel}
     perms = {k: form.get(k) == "on" for k in list(DATA_PERMS) + list(ACTION_PERMS)}
+    perms.update(doc_sel)
     scope = form.get("scope") if form.get("scope") in ("own", "team", "all") else "own"
     return "custom" if form.get("customize") else profile, scope, perms
 
@@ -3290,6 +3603,7 @@ def staff_page(request: Request, user: User = Depends(require_manager), s=Depend
     from ..auth import mail_ready
     return render(request, "staff.html", user, s, users=users, counts=counts, audit_rows=audit_rows, describe=describe,
                   PROFILES=PROFILES, SCOPES=SCOPES, DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
+                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(),
                   portal_link=settings.public_base_url.rstrip("/") + "/portal/login", mail_ok=mail_ready(s))
 
 
@@ -3333,7 +3647,8 @@ def staff_edit(uid: int, request: Request, q: str = "", user: User = Depends(req
     open_tasks = s.scalar(select(func.count(Task.id)).where(Task.owner_id == uid, Task.status == "open")) or 0
     return render(request, "staff_edit.html", user, s, u=u, assigned=assigned, found=found, q=q, colleagues=colleagues,
                   audit_rows=audit_rows, open_tasks=open_tasks, PROFILES=PROFILES, SCOPES=SCOPES,
-                  DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS)
+                  DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
+                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms())
 
 
 @app.post("/staff/{uid}/update")

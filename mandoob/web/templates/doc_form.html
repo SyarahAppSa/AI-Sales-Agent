@@ -1,0 +1,63 @@
+{% extends "base.html" %}{% block title %}{{ 'عقد جديد' if kind == 'contract' else 'عرض سعر جديد' }} — سيارة اب{% endblock %}{% block content %}
+<div class="top"><div><h1>{{ 'عقد جديد' if kind == 'contract' else 'عرض سعر جديد' }}</h1>
+<p class="sub" style="margin:0">اختر شركة من قائمة العملاء لتعبئة بياناتها تلقائيًا، أو أدخل بيانات شركة جديدة يدويًا.</p></div>
+<a class="btn" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}">رجوع</a></div>
+
+<form method="post" action="/{{ 'contracts' if kind == 'contract' else 'quotes' }}/new" class="card">
+  {% if from_quote %}<input type="hidden" name="from_quote" value="{{ from_quote }}">
+  <p class="pill ok" style="display:inline-block">هذا العقد مرتبط بعرض السعر رقم {{ from_quote }} وسيُرفق كملحق</p>{% endif %}
+
+  <h3>اختيار العميل</h3>
+  <div class="field"><label>شركة من قائمة العملاء (اختياري)</label>
+    <select id="pick" onchange="fillCompany(this)">
+      <option value="">— إدخال بيانات شركة جديدة يدويًا —</option>
+      {% for cid, cname, ccity in companies %}<option value="{{ cid }}" {{ 'selected' if party.company_id == cid }}>{{ cname }}{% if ccity %} — {{ ccity }}{% endif %}</option>{% endfor %}
+    </select>
+    <p class="small muted">عند الاختيار تُعبّأ الحقول المتوفرة تلقائيًا، وتكمل الناقص يدويًا.</p></div>
+  <input type="hidden" name="company_id" id="company_id" value="{{ party.company_id or '' }}">
+
+  <h3 style="margin-top:16px">بيانات الطرف الثاني (العميل)</h3>
+  <div class="grid2">
+    <div class="field"><label>اسم الشركة (عربي)</label><input name="name_ar" id="f_name_ar" value="{{ party.name_ar }}" required></div>
+    <div class="field"><label>اسم الشركة (إنجليزي)</label><input name="name_en" id="f_name_en" value="{{ party.name_en }}" class="ltr"></div>
+    <div class="field"><label>السجل التجاري</label><input name="cr" id="f_cr" value="{{ party.cr }}" class="ltr"></div>
+    <div class="field"><label>الرقم الضريبي</label><input name="vat" id="f_vat" value="{{ party.vat }}" class="ltr"></div>
+    <div class="field"><label>الرقم الموحد</label><input name="unified" id="f_unified" value="{{ party.unified }}" class="ltr"></div>
+    <div class="field"><label>العنوان</label><input name="address_ar" id="f_address_ar" value="{{ party.address_ar }}"></div>
+    <div class="field"><label>رقم التواصل</label><input name="phone" id="f_phone" value="{{ party.phone }}" class="ltr"></div>
+    <div class="field"><label>البريد الإلكتروني</label><input name="email" id="f_email" value="{{ party.email }}" class="ltr"></div>
+    <div class="field"><label>اسم ممثل الشركة في التوقيع</label><input name="rep_ar" id="f_rep_ar" value="{{ party.rep_ar }}"></div>
+    {% if kind == 'contract' %}<div class="field"><label>ممثل الشركة (إنجليزي)</label><input name="rep_en" id="f_rep_en" value="{{ party.rep_en }}" class="ltr"></div>{% endif %}
+  </div>
+
+  {% if kind == 'contract' %}
+  <h3 style="margin-top:16px">بيانات العقد</h3>
+  <div class="grid2">
+    <div class="field"><label>لغة العقد الأساسية</label><div class="chips">
+      <label><input type="radio" name="lang" value="ar" checked> عربي</label>
+      <label><input type="radio" name="lang" value="en"> إنجليزي</label></div></div>
+    <div class="field"><label>تاريخ السريان</label><input name="effective_date" type="date"></div>
+    <div class="field"><label>الباقة</label><select name="package">{% for k, p in PACKAGES.items() %}<option value="{{ k }}">{{ p.ar }} ({{ p.unit_excl }} ريال/مركبة قبل الضريبة)</option>{% endfor %}</select></div>
+    <div class="field"><label>عدد المركبات</label><input name="vehicles" type="number" min="1" value="270" class="ltr"></div>
+  </div>
+  <p class="small muted">يُحسب إجمالي قيمة الاشتراك والضريبة تلقائيًا من الباقة وعدد المركبات، وتقدر تعدّل البنود بعد الإنشاء.</p>
+  {% else %}
+  <input type="hidden" name="lang" value="ar">
+  <p class="small muted" style="margin-top:12px">بعد الإنشاء تضيف بنود عرض السعر (المنتج، الكمية، سعر الوحدة)، ويحسب النظام الإجمالي والضريبة والسعر النهائي تلقائيًا.</p>
+  {% endif %}
+
+  <button class="btn p" style="margin-top:12px">إنشاء المسودة</button>
+</form>
+
+<script>
+var DATA = { {% for cid, cname, ccity in companies %}"{{ cid }}": {name_ar:{{ cname|tojson }}, city:{{ (ccity or '')|tojson }}}{{ ',' if not loop.last }}{% endfor %} };
+function fillCompany(sel){
+  var id=sel.value; document.getElementById('company_id').value=id;
+  if(id && DATA[id]){ var d=DATA[id];
+    if(!document.getElementById('f_name_ar').value) document.getElementById('f_name_ar').value=d.name_ar||'';
+    if(!document.getElementById('f_address_ar').value) document.getElementById('f_address_ar').value=d.city||'';
+  }
+}
+</script>
+<style>.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:640px){.grid2{grid-template-columns:1fr}}</style>
+{% endblock %}

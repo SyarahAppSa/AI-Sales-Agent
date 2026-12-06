@@ -10,3 +10,5 @@
 {% for k, v in DATA_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if (u and (u.perms or {}).get(k)) or (not u and PROFILES['sales_rep'].perms.get(k)) }}> {{ v }}</label>{% endfor %}</div></div>
 <div class="field"><label>ما الإجراءات التي يستطيع تنفيذها؟ (بدونها: اطلاع فقط)</label><div class="chips">
 {% for k, v in ACTION_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if (u and (u.perms or {}).get(k)) or (not u and PROFILES['sales_rep'].perms.get(k)) }}> {{ v }}</label>{% endfor %}</div></div>
+<div class="field"><label>العقود وعروض الأسعار (تبدأ مغلقة — تُمنح كل صلاحية بشكل مستقل)</label><div class="chips">
+{% for k, v in (DOC_PERMS or {}).items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}</div></div>
