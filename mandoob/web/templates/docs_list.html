@@ -3,6 +3,18 @@
 <p class="sub" style="margin:0">المستندات الرسمية بهوية سيارة آب — رقم تلقائي عند الإصدار، والنسخة الصادرة تُحفظ كما صدرت.</p></div>
 {% if can('issue') %}<div class="row"><a class="btn p" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}/new">+ {{ 'عقد جديد' if kind == 'contract' else 'عرض سعر جديد' }}</a></div>{% endif %}</div>
 
+{% set base = '/contracts' if kind == 'contract' else '/quotes' %}
+<div class="card" style="padding-bottom:10px"><div class="row" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+  <nav class="doc-tabs" aria-label="تصفية حسب الحالة">
+    <a href="{{ base }}?status=all{% if q %}&q={{ q }}{% endif %}" class="{{ 'on' if status == 'all' }}">الكل <span class="n">{{ counts.all }}</span></a>
+    <a href="{{ base }}?status=issued{% if q %}&q={{ q }}{% endif %}" class="{{ 'on' if status == 'issued' }}">{{ 'العقود الصادرة' if kind == 'contract' else 'العروض الصادرة' }} <span class="n">{{ counts.issued }}</span></a>
+    <a href="{{ base }}?status=draft{% if q %}&q={{ q }}{% endif %}" class="{{ 'on' if status == 'draft' }}">المسودات <span class="n">{{ counts.draft }}</span></a>
+  </nav>
+  <form method="get" class="row" style="gap:6px;margin:0"><input type="hidden" name="status" value="{{ status }}">
+    <input name="q" value="{{ q }}" placeholder="بحث: اسم العميل أو الرقم" style="width:220px">
+    <button class="btn sm">بحث</button>{% if q %}<a class="btn sm ghost" href="{{ base }}?status={{ status }}">مسح</a>{% endif %}</form>
+</div></div>
+
 <div class="card"><div class="tablewrap"><table>
 <tr><th>#</th><th>{{ 'رقم العقد' if kind == 'contract' else 'رقم العرض' }}</th><th>العميل</th>
 {% if kind == 'contract' %}<th>اللغة</th>{% else %}<th>المبلغ النهائي</th>{% endif %}

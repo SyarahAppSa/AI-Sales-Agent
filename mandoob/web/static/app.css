@@ -488,3 +488,9 @@ background:linear-gradient(90deg,#efe8ff,#fdf4ff);border:1px solid #e4d8ff;anima
 .captcha-box .g-recaptcha{max-width:100%}
 .cap-exp{color:var(--err);font-weight:700;margin-top:6px;text-align:center}
 @media (max-width:360px){.captcha-box .g-recaptcha{transform:scale(.88);transform-origin:center}}
+/* تبويبات تصفية العقود/العروض */
+.doc-tabs{display:flex;gap:6px;flex-wrap:wrap}
+.doc-tabs a{padding:6px 12px;border-radius:999px;font-size:13px;text-decoration:none;color:var(--ink);border:1px solid var(--line);display:inline-flex;gap:6px;align-items:center}
+.doc-tabs a.on{background:#7c5cf0;color:#fff;border-color:#7c5cf0}
+.doc-tabs a .n{font-size:11px;background:rgba(0,0,0,.08);padding:0 7px;border-radius:999px;min-width:18px;text-align:center}
+.doc-tabs a.on .n{background:rgba(255,255,255,.25)}

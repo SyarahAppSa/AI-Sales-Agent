@@ -15,7 +15,7 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request,
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import String, func, select
 from starlette.middleware.sessions import SessionMiddleware
 
 from .. import jobs
@@ -650,14 +650,26 @@ def _doc_or_404(s, kind, did):
 
 @app.get("/contracts", response_class=HTMLResponse)
 @app.get("/quotes", response_class=HTMLResponse)
-def docs_list(request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+def docs_list(request: Request, status: str = "all", q: str = "", user: User = Depends(doc_user),
+              s=Depends(get_db, scope="function")):
     from ..docs import KINDS, STATUS, can_doc
+    from ..models import Doc
     kind = "contract" if request.url.path.startswith("/contracts") else "quote"
     _need(user, kind, "view")
-    from ..models import Doc
-    rows = list(s.scalars(select(Doc).where(Doc.kind == kind).order_by(Doc.created_at.desc()).limit(300)))
+    status = status if status in ("draft", "issued") else "all"
+    qq = select(Doc).where(Doc.kind == kind)
+    if status != "all":
+        qq = qq.where(Doc.status == status)
+    q = (q or "").strip()
+    if q:
+        like = f"%{q}%"
+        qq = qq.where(Doc.party["name_ar"].as_string().like(like) | Doc.party["name_en"].as_string().like(like)
+                      | func.cast(Doc.number, String).like(like))
+    rows = list(s.scalars(qq.order_by(Doc.created_at.desc()).limit(300)))
+    counts = {k: s.scalar(select(func.count(Doc.id)).where(Doc.kind == kind, *([Doc.status == k] if k != "all" else [])))
+              for k in ("all", "draft", "issued")}
     return render(request, "docs_list.html", user, s, kind=kind, klabel=KINDS[kind], rows=rows, STATUS=STATUS,
-                  can=lambda a: can_doc(user, kind, a), docfmt=_docfmt)
+                  can=lambda a: can_doc(user, kind, a), docfmt=_docfmt, status=status, q=q, counts=counts)
 
 
 def _docfmt(d) -> dict:

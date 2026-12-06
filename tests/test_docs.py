@@ -148,3 +148,30 @@ def test_issue_blocked_until_required_fields_filled():
         cl.post(f"/docs/{qid}/issue")
         with session_scope() as s:
             assert s.get(Doc, qid).status == "issued"
+
+
+def test_list_filter_and_search():
+    init_db()
+    with TestClient(app, follow_redirects=False) as cl:
+        otp_login(cl, ADMIN, "admin")
+        # عرض مسودة
+        r = cl.post("/quotes/new", data={"name_ar": "شركة ألفا"})
+        q1 = int(r.headers["location"].rstrip("/").split("/")[-1])
+        # عرض صادر
+        r2 = cl.post("/quotes/new", data={"name_ar": "شركة بيتا"})
+        q2 = int(r2.headers["location"].rstrip("/").split("/")[-1])
+        cl.post(f"/docs/{q2}/issue")
+    with session_scope() as s:
+        num = s.get(Doc, q2).number
+    with TestClient(app) as cl:
+        otp_login(cl, ADMIN, "admin")
+        issued = cl.get("/quotes?status=issued").text
+        assert "شركة بيتا" in issued and "شركة ألفا" not in issued and "العروض الصادرة" in issued
+        draft = cl.get("/quotes?status=draft").text
+        assert "شركة ألفا" in draft and "شركة بيتا" not in draft
+        allp = cl.get("/quotes?status=all").text
+        assert "شركة ألفا" in allp and "شركة بيتا" in allp
+        srch = cl.get("/quotes?status=all&q=بيتا").text
+        assert "شركة بيتا" in srch and "شركة ألفا" not in srch
+        bynum = cl.get(f"/quotes?status=all&q={num}").text  # بحث بالرقم
+        assert "شركة بيتا" in bynum
