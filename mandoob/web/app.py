@@ -3771,12 +3771,11 @@ def mask_text(u: User, text: str | None) -> str:
     return t
 
 
-def _portal_rows(s, u: User, q: str = ""):
+def _portal_base_query(s, u: User, q: str = ""):
     from ..permissions import can, scoped
     qq = scoped(select(Company), s, u).where(Company.data_status.in_(["complete", "incomplete"]))
     if q:
         conds = [Company.name.like(f"%{q}%"), Company.activity.like(f"%{q}%"), Company.city.like(f"%{q}%")]
-        # البحث بالهاتف/البريد فقط لمن يحق له رؤيتهما — وإلا لا يمكن الاستدلال عليهما بالبحث
         from ..models import Contact
         digits = "".join(ch for ch in q if ch.isdigit())
         if can(u, "see_phone") and len(digits) >= 5:
@@ -3785,21 +3784,42 @@ def _portal_rows(s, u: User, q: str = ""):
             conds.append(Company.id.in_(select(Contact.company_id).where(Contact.kind == "email", Contact.value.like(f"%{q.lower()}%"))))
         from sqlalchemy import or_
         qq = qq.where(or_(*conds))
+    return qq
+
+
+def _portal_rows(s, u: User, q: str = "", page: int = 1, per: int | None = None):
+    """صفوف صفحة «عملائي»: تحميل جهات الاتصال دفعة واحدة، وتجميع العروض والردود والمتابعات القادمة
+    باستعلام واحد لكل نوع (بدل استعلام لكل عميل). per=None يجلب الكل (للتصدير)، وإلا صفحة واحدة فقط."""
+    from sqlalchemy.orm import selectinload
+
+    from ..permissions import can
+    qq = _portal_base_query(s, u, q).options(selectinload(Company.contacts)) \
+        .order_by(Company.next_action_at.is_(None), Company.next_action_at, Company.name)
+    if per is not None:
+        qq = qq.offset((page - 1) * per).limit(per)
+    page_companies = list(s.scalars(qq))
+    ids = [c.id for c in page_companies]
+    offers, replies, nexts = {}, {}, {}
+    if ids:
+        if can(u, "see_offers"):
+            for o in s.scalars(select(OutboundMessage).where(OutboundMessage.company_id.in_(ids), OutboundMessage.kind == "offer",
+                                                             OutboundMessage.sent_at.isnot(None)).order_by(OutboundMessage.id.desc())):
+                offers.setdefault(o.company_id, o)        # الأحدث أولًا (id تنازلي)
+        if can(u, "see_replies"):
+            for r in s.scalars(select(InboundMessage).where(InboundMessage.company_id.in_(ids), InboundMessage.message_type == "reply")
+                               .order_by(InboundMessage.received_at.desc())):
+                replies.setdefault(r.company_id, r)
+        for t in s.scalars(select(Task).where(Task.company_id.in_(ids), Task.status == "open").order_by(Task.due_at)):
+            nexts.setdefault(t.company_id, t)             # الأقرب موعدًا أولًا
     rows = []
-    for c in s.scalars(qq.order_by(Company.next_action_at.is_(None), Company.next_action_at, Company.name).limit(500)):
+    for c in page_companies:
         ph, em = c.primary("phone"), c.primary("email")
-        last_offer = s.scalar(select(OutboundMessage).where(OutboundMessage.company_id == c.id, OutboundMessage.kind == "offer",
-                                                            OutboundMessage.sent_at.isnot(None)).order_by(OutboundMessage.id.desc())) \
-            if can(u, "see_offers") else None
-        last_reply = s.scalar(select(InboundMessage).where(InboundMessage.company_id == c.id, InboundMessage.message_type == "reply")
-                              .order_by(InboundMessage.received_at.desc())) if can(u, "see_replies") else None
-        nxt = s.scalar(select(Task).where(Task.company_id == c.id, Task.status == "open").order_by(Task.due_at))
         rows.append({"c": c, "phone": format_phone_display(ph.value) if ph and can(u, "see_phone") else None,
                      "email": em.value if em and can(u, "see_email") else None,
                      "phone_src": ph.source_url if ph and can(u, "see_phone") else None,
                      "phones": [(format_phone_display(x.value), x.source_url) for x in _owned_phones(c)] if can(u, "see_phone") else [],
-                     "email_src": em.source_url if em and can(u, "see_email") else None, "offer": last_offer, "reply": last_reply,
-                     "next": nxt})
+                     "email_src": em.source_url if em and can(u, "see_email") else None,
+                     "offer": offers.get(c.id), "reply": replies.get(c.id), "next": nexts.get(c.id)})
     return rows
 
 
@@ -3807,9 +3827,8 @@ def _portal_rows(s, u: User, q: str = ""):
 def portal_home(request: Request, q: str = "", page: int = 1, user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
     from ..permissions import can, describe
     page = max(1, page)
-    all_rows = _portal_rows(s, user, q)
-    total = len(all_rows)
-    rows = all_rows[(page - 1) * 50: page * 50]  # يُرسل للجهاز ما تعرضه الصفحة فقط
+    total = s.scalar(select(func.count()).select_from(_portal_base_query(s, user, q).subquery())) or 0
+    rows = _portal_rows(s, user, q, page=page, per=50)  # يُبنى ويُرسل ما تعرضه الصفحة فقط (الـ50)
     return render(request, "portal_home.html", user, s, rows=rows, q=q, can=lambda p: can(user, p), page=page, total=total,
                   d=describe(user), mask=lambda t: mask_text(user, t), csum=_csum(s, [r["c"] for r in rows]),
                   me=(me := _my_card(s, user)), now_hour=to_riyadh(now_utc()).hour, cele=_celebration(request, me))

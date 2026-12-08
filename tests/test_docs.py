@@ -175,3 +175,47 @@ def test_list_filter_and_search():
         assert "شركة بيتا" in srch and "شركة ألفا" not in srch
         bynum = cl.get(f"/quotes?status=all&q={num}").text  # بحث بالرقم
         assert "شركة بيتا" in bynum
+
+
+def test_portal_pagination_and_batched_rows():
+    """صفحة «عملائي» تجلب الصفحة المعروضة فقط (50) مع بيانات مجمّعة صحيحة، والتصدير يبقى يجلب الكل."""
+    from datetime import timedelta
+    from helpers import ensure_mail
+    from mandoob.auth import hash_password
+    from mandoob.models import Company, Contact, OutboundMessage, Task
+    from mandoob.timeutil import now_utc
+    from mandoob.web.app import _portal_rows
+    from sqlalchemy import text
+    init_db(); ensure_mail()
+    with session_scope() as s:
+        u = User(name="مندوب الأداء", email="perf.rep@x.test", role="rep", scope="own", active=True,
+                 password_hash=hash_password("x"),
+                 perms={"see_phone": True, "see_email": True, "see_offers": True, "see_replies": True})
+        s.add(u); s.flush(); uid = u.id
+        for i in range(120):
+            c = Company(name=f"عميل أداء {i:03d}", name_norm=f"عميل أداء {i:03d}", data_status="complete", owner_id=uid, stage="contacted")
+            s.add(c); s.flush()
+            if i == 0:
+                c.contacts.append(Contact(kind="phone", value="+966500000001", source_url="https://x.example", verified=True, preferred=True))
+                s.add(OutboundMessage(company_id=c.id, kind="offer", sent_at=now_utc(), dedupe_key=f"t-{c.id}", to_address="a@b.sa", subject="عرض", body_text="x", body_html="<p>x</p>"))
+                s.add(Task(company_id=c.id, owner_id=uid, title="متابعة", status="open", due_at=now_utc() + timedelta(days=1)))
+    try:
+        with session_scope() as s:
+            u = s.get(User, uid)
+            page1 = _portal_rows(s, u, "", page=1, per=50)
+            assert len(page1) == 50                                   # صفحة واحدة فقط
+            assert len(_portal_rows(s, u, "", page=3, per=50)) == 20   # 120 = 50+50+20
+            assert len(_portal_rows(s, u, "")) == 120                 # per=None: الكل (للتصدير)
+            first = next(r for r in page1 if r["c"].name == "عميل أداء 000")
+            assert first["phone"] and first["offer"] is not None and first["next"] is not None  # البيانات المجمّعة صحيحة
+        with TestClient(app) as cl:
+            otp_login(cl, "perf.rep@x.test", "staff")
+            assert "عميل أداء 000" in cl.get("/portal").text
+    finally:  # تنظيف تام حتى لا تتلوّث قاعدة الاختبارات المشتركة (FK متوقف أثناء الحذف)
+        with session_scope() as s:
+            s.execute(text("PRAGMA foreign_keys=OFF"))
+            s.execute(text("DELETE FROM outbound_messages WHERE company_id IN (SELECT id FROM companies WHERE owner_id=:u)"), {"u": uid})
+            s.execute(text("DELETE FROM tasks WHERE company_id IN (SELECT id FROM companies WHERE owner_id=:u)"), {"u": uid})
+            s.execute(text("DELETE FROM contacts WHERE company_id IN (SELECT id FROM companies WHERE owner_id=:u)"), {"u": uid})
+            s.execute(text("DELETE FROM companies WHERE owner_id=:u"), {"u": uid})
+            s.execute(text("DELETE FROM users WHERE id=:u"), {"u": uid})
