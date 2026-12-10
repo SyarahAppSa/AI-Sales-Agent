@@ -215,41 +215,53 @@ def _apply_placeholders(text: str, company_name: str) -> str:
 
 # خط عربي رسمي آمن عبر عملاء البريد (Segoe UI/Tahoma متوفّران على ويندوز وأبل)
 _FONT = "'Segoe UI','Dubai',Tahoma,Arial,sans-serif"
-_BRAND_SUB = "سيارة آب — خدمات الأعمال"
+# هوية سيارة آب: بنفسجي غامق متدرّج + لمسة سماوية + لافندر فاتح
+_BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك"
+_SITE = "syarahapp.sa"
 
 
 def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str) -> str:
-    """قالب بريد رسمي أنيق (بنية جداول متوافقة مع عملاء البريد، RTL، بطاقة بترويسة وتذييل)."""
+    """قالب بريد بهوية «سيارة آب» (بنفسجي متدرّج، شعار، لمسة سماوية، بطاقة فاتحة أنيقة).
+    بنية جداول متوافقة مع عملاء البريد، RTL."""
     paras = "".join(
-        f"<p style=\"margin:0 0 14px;\">{_html.escape(p).replace(chr(10), '<br>')}</p>"
+        f"<p style=\"margin:0 0 15px;\">{_html.escape(p).replace(chr(10), '<br>')}</p>"
         for p in (body or "").split("\n\n") if p.strip())
     sig_block = ""
     if (signature_html or "").strip():
-        sig_block = (f"<div style=\"margin-top:24px;padding-top:16px;border-top:1px solid #eef1f4;"
-                     f"color:#334155;font-size:14px;line-height:1.9;\">{signature_html}</div>")
+        sig_block = (f"<div style=\"margin-top:26px;padding-top:18px;border-top:1px solid #ece6f6;"
+                     f"color:#4b3f63;font-size:14px;line-height:1.9;\">{signature_html}</div>")
+    wordmark = _html.escape(brand or "سيارة آب")
     return (
-        f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:#eef1f4;\">"
+        f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:#f4f1fb;\">"
         f"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
-        f"style=\"background:#eef1f4;padding:24px 12px;\"><tr><td align=\"center\">"
+        f"style=\"background:#f4f1fb;padding:26px 12px;\"><tr><td align=\"center\">"
         f"<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" "
-        f"style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid #e5e7eb;"
-        f"border-radius:16px;overflow:hidden;font-family:{_FONT};\">"
-        # الترويسة
-        f"<tr><td style=\"background:#0f2744;padding:22px 28px;text-align:right;\">"
-        f"<div style=\"color:#ffffff;font-size:20px;font-weight:700;letter-spacing:.2px;\">{_html.escape(brand)}</div>"
-        f"<div style=\"color:#9fb3c8;font-size:12px;margin-top:4px;\">{_BRAND_SUB}</div></td></tr>"
-        f"<tr><td style=\"height:3px;background:#0ea5e9;line-height:3px;font-size:0;\">&nbsp;</td></tr>"
+        f"style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid #ece6f6;"
+        f"border-radius:18px;overflow:hidden;font-family:{_FONT};"
+        f"box-shadow:0 6px 22px rgba(60,20,120,.08);\">"
+        # الترويسة — بنفسجي متدرّج مع الشعار
+        f"<tr><td style=\"background:#3a1570;background-image:linear-gradient(120deg,#1e0b3f 0%,#4c1d95 55%,#7c3aed 100%);"
+        f"padding:30px 30px 26px;text-align:right;\">"
+        f"<div style=\"color:#ffffff;font-size:26px;font-weight:800;letter-spacing:1px;\">{wordmark}</div>"
+        f"<div style=\"color:#c4b6ec;font-size:13px;letter-spacing:3px;margin-top:2px;"
+        f"font-family:Arial,sans-serif;\">syarah app</div>"
+        f"<div style=\"color:#d9ccf5;font-size:13px;margin-top:12px;\">{_BRAND_TAGLINE}</div></td></tr>"
+        # لمسة سماوية رفيعة
+        f"<tr><td style=\"height:3px;background:#22d3ee;background-image:linear-gradient(90deg,#22d3ee,#7c3aed);"
+        f"line-height:3px;font-size:0;\">&nbsp;</td></tr>"
         # المتن
-        f"<tr><td style=\"padding:28px;color:#1f2937;font-size:15px;line-height:2;text-align:right;\">"
+        f"<tr><td style=\"padding:30px;color:#2a2140;font-size:15px;line-height:2;text-align:right;\">"
         f"{paras}{img_html}{sig_block}</td></tr>"
         # التذييل
-        f"<tr><td style=\"background:#f7f9fb;padding:18px 28px;text-align:right;color:#8a97a6;"
-        f"font-size:12px;line-height:1.9;border-top:1px solid #eef1f4;\">{OPT_OUT_LINE}<br>"
+        f"<tr><td style=\"background:#faf8fe;padding:20px 30px;text-align:right;color:#8c7fa6;"
+        f"font-size:12px;line-height:1.9;border-top:1px solid #ece6f6;\">"
+        f"<a href=\"https://{_SITE}\" style=\"color:#7c3aed;text-decoration:none;font-weight:700;\">{_SITE}</a>"
+        f"&nbsp;·&nbsp;{OPT_OUT_LINE}<br>"
         f"لإلغاء الاشتراك في الرسائل التسويقية "
-        f"<a href=\"{unsub_url}\" style=\"color:#0ea5e9;text-decoration:underline;\">اضغط هنا</a>.</td></tr>"
+        f"<a href=\"{unsub_url}\" style=\"color:#7c3aed;text-decoration:underline;\">اضغط هنا</a>.</td></tr>"
         f"</table>"
-        f"<div style=\"color:#aab4bf;font-size:11px;margin-top:14px;font-family:Tahoma,Arial,sans-serif;\">"
-        f"© سيارة آب</div>"
+        f"<div style=\"color:#b3a7cc;font-size:11px;margin-top:14px;font-family:Tahoma,Arial,sans-serif;\">"
+        f"© سيارة آب · {_SITE}</div>"
         f"</td></tr></table></div>")
 
 
