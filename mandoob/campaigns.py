@@ -362,7 +362,10 @@ def render_message(campaign: MarketingCampaign, send: MarketingSend, account: Ma
     brand = account.sender_name or "سيارة آب"
     img_html = ""
     if campaign.image_mode == "inline" and campaign.image_attachment_id:
-        img_html = (f"<div style=\"margin:18px 0;\"><img src=\"{base}/campaign-image/{campaign.image_attachment_id}\" "
+        # نسخة مشتقّة من محتوى الصورة (sha) لكسر تخزين عملاء البريد (Outlook/Gmail) عند تبديلها
+        img = getattr(campaign, "image", None)
+        ver = (img.sha256[:12] if img and img.sha256 else str(campaign.image_attachment_id))
+        img_html = (f"<div style=\"margin:18px 0;\"><img src=\"{base}/campaign-image/{campaign.image_attachment_id}?v={ver}\" "
                     f"alt=\"\" style=\"display:block;max-width:100%;height:auto;border-radius:12px;"
                     f"border:1px solid #eef1f4;\"></div>")
     html_body = render_campaign_html(body, sig, brand, img_html, unsub_url, vip=vip)

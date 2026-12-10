@@ -321,6 +321,20 @@ def test_preferred_account_prefers_smtp_over_resend():
                 s.delete(a)
 
 
+def test_inline_image_url_has_cache_buster():
+    """رابط الصورة المضمّنة يحمل نسخة (?v=sha) تتغيّر مع محتوى الصورة لكسر تخزين عملاء البريد."""
+    from mandoob.models import MailAccount, Attachment
+    att = Attachment(title="b", filename="b.jpg", data=b"x", size_bytes=1,
+                     sha256="abcdef0123456789", mime_type="image/jpeg")
+    camp = MarketingCampaign(name="بانر", subject="عرض", body="", image_mode="inline",
+                             image_attachment_id=3)
+    camp.image = att
+    send = MarketingSend(campaign_id=1, company_id=7, company_name="ش", email="x@e.com")
+    acct = MailAccount(provider="smtp", sender_address="d@mandoob.live", sender_name="سيارة آب")
+    _subj, _text, html = CM.render_message(camp, send, acct)
+    assert "/campaign-image/3?v=abcdef012345" in html
+
+
 def test_web_flow_create_edit_preview():
     """تدفّق الويب الكامل: إنشاء حملة من المحدّدين، تعديلها، ثم عرض صفحتها ومعاينتها."""
     with session_scope() as s:
