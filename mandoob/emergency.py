@@ -106,6 +106,18 @@ def record_attempt(session: dict, path: str, referer: str, result: str = "مُن
         s.flush()
         if result == ALLOWED:  # تنزيل مدير المنصة: يُسجَّل في السجل دون تنبيه
             return a.id
+        if u is not None:  # تكرار محاولات التنزيل المحظورة من موظف = سلوك يستحق المراجعة (سجل أمني)
+            try:
+                since = now_utc() - timedelta(minutes=10)
+                n = s.scalar(select(func.count(DownloadAttempt.id)).where(
+                    DownloadAttempt.user_id == u.id, DownloadAttempt.result != ALLOWED, DownloadAttempt.at >= since)) or 0
+                from . import security as SEC
+                SEC.record(s, "download_blocked", "low", user=u, page=page, detail=f"مُنع تنزيل {label}.", notify=False)
+                if n >= 5:
+                    SEC.record(s, "repeated_download", "high", user=u, page=page,
+                               detail=f"{n} محاولة تنزيل محظورة خلال ١٠ دقائق (آخرها {label}).")
+            except Exception:  # noqa: BLE001
+                pass
         title = f"مُنع تنزيل {label}. المستخدم: {a.user_name}." + (f" رقم التقرير: {rid}." if rid else "") + \
             f" الوقت: {fmt(a.at, False).split('، ')[-1] if fmt(a.at, False) else ''}. محاولة رقم: {a.id}"
         for v in s.scalars(select(User).where(User.active.is_(True))):

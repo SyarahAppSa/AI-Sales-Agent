@@ -23,6 +23,15 @@ ACTION_PERMS = {
 }
 # اسم العميل ونشاطه يظهران دائمًا لمن يحق له الاطلاع على السجل
 
+# صلاحيات مركز الرقابة والأمن الرقمي — حساسة، تبدأ مغلقة ولا تُمنح إلا من الإدارة المخوّلة.
+SECURITY_PERMS = {
+    "security_center": "مشاهدة مركز الرقابة والأمن الرقمي",
+    "approve_devices": "اعتماد/رفض/حظر الأجهزة الجديدة",
+    "suspend_accounts": "إيقاف حسابات الموظفين وإعادة تفعيلها",
+    "view_security_log": "مشاهدة السجل الأمني الكامل",
+    "manage_security_policy": "إدارة السياسات الأمنية والاستثناءات",
+}
+
 PROFILES = {
     "sales_rep": {"label": "مندوب مبيعات", "scope": "own",
                   "perms": {"see_phone": True, "see_email": True, "see_offers": True, "see_replies": True,

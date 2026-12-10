@@ -1,0 +1,94 @@
+{% extends "base.html" %}{% block title %}مركز الرقابة والأمن الرقمي — المندوب الذكي لسيارة اب{% endblock %}{% block content %}
+<div id="sec-live" data-last="{{ evs[0].id if evs else '' }}" hidden></div>
+<div class="dash-head"><div><h1>مركز الرقابة والأمن الرقمي</h1>
+<div class="date">مراقبة لحظية لتسجيل الدخول والأجهزة والجلسات، وسجل أمني بأربع مستويات خطورة. يتحدّث تلقائيًا كل ٧ ثوانٍ.</div></div></div>
+
+<div id="sec-alert" class="sec-alert" style="display:none"></div>
+
+<div class="mon-grid sec-tiles">
+  <div class="mon-tile"><div class="mt">متصلون الآن</div><div class="mv" id="sec-online">{{ counts.online }}</div><div class="mh">آخر ١٠ دقائق</div></div>
+  <div class="mon-tile{{ ' bad' if counts.pending }}"><div class="mt">أجهزة بانتظار الاعتماد</div><div class="mv" id="sec-pending">{{ counts.pending }}</div><div class="mh">دخول من جهاز جديد</div></div>
+  <div class="mon-tile{{ ' bad' if counts.critical_24h }}"><div class="mt">مخالفات حرجة</div><div class="mv" id="sec-crit">{{ counts.critical_24h }}</div><div class="mh">آخر ٢٤ ساعة</div></div>
+  <div class="mon-tile{{ ' bad' if counts.high_24h }}"><div class="mt">مخالفات مرتفعة</div><div class="mv" id="sec-high">{{ counts.high_24h }}</div><div class="mh">آخر ٢٤ ساعة</div></div>
+  <div class="mon-tile{{ ' bad' if counts.suspended }}"><div class="mt">حسابات موقوفة</div><div class="mv">{{ counts.suspended }}</div><div class="mh">تحتاج مراجعة</div></div>
+  <div class="mon-tile"><div class="mt">أجهزة محظورة</div><div class="mv">{{ counts.blocked_devices }}</div><div class="mh">مرفوضة من الدخول</div></div>
+</div>
+
+{% if can_approve %}
+<div class="card"><div class="head2"><h2>أجهزة جديدة بانتظار الاعتماد {% if pending %}<span class="pill err">{{ pending|length }}</span>{% endif %}</h2></div>
+<p class="small muted" style="margin:0 0 10px">سياسة الأجهزة الحالية: <b>{{ {'moderate':'معتدل — أول جهاز تلقائي، الجديد يُعلَّق','strict':'صارم — كل جهاز جديد يُعلَّق','monitor':'مراقبة فقط — يدخل ويُسجَّل'}[policy.device_mode] }}</b>. الموظف لا يعتمد جهازه بنفسه.</p>
+{% if pending %}<div class="tablewrap"><table><tr><th>الموظف</th><th>الجهاز</th><th>الشبكة (تقريبي)</th><th>أول ظهور</th><th>الإجراء</th></tr>
+{% for d in pending %}<tr><td translate="no">{{ d.user }}</td><td>{{ d.os }} · {{ d.browser }} <span class="small muted">({{ d.device_type }})</span></td>
+<td class="ltr small">{{ d.net }}</td><td class="small">{{ fmt(d.seen) }}</td>
+<td style="white-space:nowrap"><form method="post" action="/security/device/{{ d.id }}/approve" style="display:inline"><button class="btn sm ok">اعتماد</button></form>
+<form method="post" action="/security/device/{{ d.id }}/block" style="display:inline;margin-inline-start:4px"><button class="btn sm danger">حظر</button></form></td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا توجد أجهزة معلّقة.</p>{% endif %}</div>
+{% endif %}
+
+<div class="card"><div class="head2"><h2>المتصلون الآن</h2><span class="small muted">جلسات نشطة في آخر ١٠ دقائق</span></div>
+{% if online %}<div class="tablewrap"><table><tr><th>الموظف</th><th>البوابة</th><th>الجهاز</th><th>الشبكة (تقريبي)</th><th>بدأت</th><th>آخر نشاط</th>{% if can_suspend %}<th></th>{% endif %}</tr>
+{% for o in online %}<tr><td translate="no">{{ o.user }}</td><td class="small">{{ 'الإدارة' if o.portal == 'admin' else 'الموظفين' }}</td>
+<td>{{ o.os }} · {{ o.browser }} <span class="small muted">({{ o.device_type }})</span></td><td class="ltr small">{{ o.net }}</td>
+<td class="small">{{ fmt(o.since) }}</td><td class="small">{{ fmt(o.last) }}</td>
+{% if can_suspend %}<td><form method="post" action="/security/session/end" style="margin:0"><input type="hidden" name="sid" value="{{ o.sid }}"><button class="btn sm">إنهاء الجلسة</button></form></td>{% endif %}</tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا يوجد متصلون الآن.</p>{% endif %}</div>
+
+<div class="card"><div class="head2"><h2>الموظفون والأجهزة والتحكم</h2></div>
+<div class="tablewrap"><table><tr><th>الموظف</th><th>الحالة</th><th>الأجهزة المعتمدة</th><th>الإجراءات الفورية</th></tr>
+{% for u in staff %}{% set devs = devmap.get(u.id, []) %}<tr>
+<td translate="no"><b>{{ u.name }}</b><div class="small muted ltr">{{ u.email }}</div></td>
+<td>{% if u.active %}<span class="pill ok">نشط</span>{% else %}<span class="pill err">موقوف</span>{% endif %}</td>
+<td class="small">{% for d in devs %}<div style="margin-bottom:4px">{{ d.os }} · {{ d.browser }}
+{% if d.online %}<span class="pill ok sm">متصل</span>{% endif %}
+{% if d.blocked %}<span class="pill err sm">محظور</span>{% elif d.trusted %}<span class="pill sm">معتمد</span>{% else %}<span class="pill warn sm">معلّق</span>{% endif %}
+{% if can_approve %}{% if not d.trusted and not d.blocked %}<form method="post" action="/security/device/{{ d.id }}/approve" style="display:inline"><button class="btn xs ok">اعتماد</button></form>{% endif %}
+{% if not d.blocked %}<form method="post" action="/security/device/{{ d.id }}/block" style="display:inline"><button class="btn xs danger">حظر</button></form>{% else %}<form method="post" action="/security/device/{{ d.id }}/approve" style="display:inline"><button class="btn xs">رفع الحظر</button></form>{% endif %}{% endif %}
+</div>{% else %}<span class="muted">لا أجهزة بعد</span>{% endfor %}</td>
+<td style="white-space:nowrap">{% if can_suspend %}
+<form method="post" action="/security/user/{{ u.id }}/logout-all" style="display:inline"><button class="btn xs">إنهاء كل الجلسات</button></form>
+{% if u.active %}<form method="post" action="/security/user/{{ u.id }}/suspend" style="display:inline;margin-inline-start:4px" onsubmit="return confirm('إيقاف حساب {{ u.name }} فورًا وإلغاء كل جلساته؟')"><button class="btn xs danger">إيقاف فوري</button></form>
+{% else %}<form method="post" action="/security/user/{{ u.id }}/reactivate" style="display:inline;margin-inline-start:4px"><button class="btn xs ok">إعادة تفعيل</button></form>{% endif %}
+{% else %}<span class="small muted">—</span>{% endif %}</td></tr>{% endfor %}</table></div></div>
+
+{% if can_log %}
+<div class="card" id="log"><div class="head2"><h2>السجل الأمني</h2><span class="small muted">غير قابل للتعديل أو الحذف — يوثّق المخالفات وإجراءات الإدارة</span></div>
+<form method="get" action="/security" class="row" style="gap:8px;margin-bottom:10px">
+  <select name="sev"><option value="">كل المستويات</option>{% for k, v in SEV_AR.items() %}<option value="{{ k }}" {{ 'selected' if sev == k }}>{{ v }}</option>{% endfor %}</select>
+  <select name="kind"><option value="">كل الأنواع</option>{% for k, v in KIND_AR.items() %}<option value="{{ k }}" {{ 'selected' if kind == k }}>{{ v }}</option>{% endfor %}</select>
+  <input name="who" value="{{ who }}" placeholder="اسم الموظف" translate="no">
+  <button class="btn sm">تصفية</button>{% if sev or kind or who %}<a class="btn sm ghost" href="/security#log">إلغاء</a>{% endif %}
+</form>
+{% if evs %}<div class="tablewrap"><table><tr><th>الوقت</th><th>الخطورة</th><th>المخالفة/الإجراء</th><th>الموظف</th><th>الشبكة</th><th>الجهاز</th><th>التفاصيل</th></tr>
+{% for e in evs %}<tr class="sev-{{ e.severity }}"><td class="small" style="white-space:nowrap">{{ fmt(e.at) }}</td>
+<td><span class="sevb {{ e.severity }}">{{ e.sev_ar }}</span></td><td>{{ e.kind_ar }}</td>
+<td translate="no" class="small">{{ e.user or '—' }}{% if e.actor %}<div class="muted">بواسطة {{ e.actor }}</div>{% endif %}</td>
+<td class="ltr small">{{ e.net }}</td><td class="small">{{ e.os }}{% if e.browser %} · {{ e.browser }}{% endif %}</td>
+<td class="small">{{ e.detail }}{% if e.action %}<div class="muted">الإجراء: {{ e.action }}</div>{% endif %}{% if e.page %}<div class="muted ltr">{{ e.page }}</div>{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا توجد أحداث مطابقة.</p>{% endif %}</div>
+{% endif %}
+
+{% if can_policy %}
+<div class="card" id="policy"><div class="head2"><h2>السياسة الأمنية</h2></div>
+<form method="post" action="/security/policy">
+<div class="field"><label>عند دخول موظف من جهاز جديد</label>
+<div class="chips">
+<label><input type="radio" name="device_mode" value="moderate" {{ 'checked' if policy.device_mode == 'moderate' }}> معتدل: أول جهاز تلقائي، الجديد يُعلَّق للموافقة</label>
+<label><input type="radio" name="device_mode" value="strict" {{ 'checked' if policy.device_mode == 'strict' }}> صارم: كل جهاز جديد يُعلَّق</label>
+<label><input type="radio" name="device_mode" value="monitor" {{ 'checked' if policy.device_mode == 'monitor' }}> مراقبة فقط: يدخل ويُسجَّل</label>
+</div></div>
+<div class="field"><label>الإيقاف التلقائي عند المخالفة</label>
+<div class="chips">
+<label><input type="radio" name="auto_action" value="off" {{ 'checked' if policy.auto_action == 'off' }}> معطّل — تنبيه وتسجيل فقط (موصى به)</label>
+<label><input type="radio" name="auto_action" value="critical" {{ 'checked' if policy.auto_action == 'critical' }}> إيقاف تلقائي للمخالفات الحرجة فقط</label>
+<label><input type="radio" name="auto_action" value="high" {{ 'checked' if policy.auto_action == 'high' }}> إيقاف تلقائي للمرتفعة فأعلى</label>
+</div></div>
+<div class="field"><div class="chips">
+<label><input type="checkbox" name="watermark" {{ 'checked' if policy.watermark }}> علامة مائية متغيّرة على الشاشات (عدا المالك)</label>
+<label><input type="checkbox" name="blur_on_blur" {{ 'checked' if policy.blur_on_blur }}> تعتيم الشاشة عند مغادرة النافذة</label>
+<label><input type="checkbox" name="hints" {{ 'checked' if policy.hints }}> تسجيل مؤشرات التصوير/النسخ (ردع)</label>
+</div></div>
+<p class="small muted">تنويه تقني: على متصفحات الويب لا يمكن منع التصوير أو تسجيل الشاشة أو اكتشافه بشكل مؤكد؛ هذه وسائل ردع. المنع الحقيقي يتطلب تطبيق جوال أصلي مستقبلًا.</p>
+<button class="btn">حفظ السياسة</button>
+</form></div>
+{% endif %}
+{% endblock %}

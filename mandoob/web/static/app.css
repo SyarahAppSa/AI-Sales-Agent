@@ -494,3 +494,23 @@ background:linear-gradient(90deg,#efe8ff,#fdf4ff);border:1px solid #e4d8ff;anima
 .doc-tabs a.on{background:#7c5cf0;color:#fff;border-color:#7c5cf0}
 .doc-tabs a .n{font-size:11px;background:rgba(0,0,0,.08);padding:0 7px;border-radius:999px;min-width:18px;text-align:center}
 .doc-tabs a.on .n{background:rgba(255,255,255,.25)}
+
+/* ---------------------------------------------------------------- مركز الرقابة والأمن الرقمي */
+.btn.ok{color:var(--ok);border-color:var(--ok-soft)}
+.btn.danger{color:var(--err);border-color:var(--err-soft)}
+.btn.ghost{background:transparent}
+.btn.xs{padding:2px 9px;font-size:12px;border-radius:999px;margin-inline-start:4px}
+.pill.sm{font-size:11px;padding:0 7px;line-height:17px;margin-inline-start:4px}
+.sec-tiles{margin-bottom:18px}
+.sevb{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:800;white-space:nowrap}
+.sevb.low{background:var(--info-soft);color:var(--info)}
+.sevb.medium{background:var(--warn-soft);color:var(--warn)}
+.sevb.high{background:var(--err-soft);color:var(--err)}
+.sevb.critical{background:var(--err);color:#fff}
+tr.sev-critical>td{background:var(--err-soft)}
+tr.sev-high>td{background:color-mix(in srgb,var(--err-soft) 55%,transparent)}
+.sec-alert{border-radius:16px;padding:14px 18px;margin-bottom:16px;font-weight:800;color:#fff;animation:secpulse 1.6s ease-in-out infinite}
+.sec-alert.high{background:var(--warn);color:#1a1a1a}
+.sec-alert.crit{background:var(--err)}
+@keyframes secpulse{0%,100%{opacity:1}50%{opacity:.78}}
+@media (prefers-reduced-motion:reduce){.sec-alert{animation:none}}

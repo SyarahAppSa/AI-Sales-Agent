@@ -182,6 +182,15 @@ def _session_user(request: Request, s, portal: str) -> User | None:
     if portal_of(user) != portal:
         request.session.clear()
         return None
+    sid = request.session.get("sid")
+    if sid:  # الجلسات المنشأة بعد تفعيل مركز الأمن تحمل sid؛ القديمة بلا sid تبقى صالحة حتى انتهائها
+        from .. import security as SEC
+        st = SEC.check_session(s, sid, request)
+        if st != "active":
+            if st == "revoked":
+                SEC.note_revoked_use(s, sid, request, user)
+            request.session.clear()
+            return None
     return user
 
 
@@ -233,11 +242,19 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
     if user is not None and s is not None and user.role in ("admin", "manager"):
         from ..customer_mail import unread_count
         cm_unread = unread_count(s)
+    secp = _sec_policy_flags(s, user)
+    sec_unread = 0
+    if user is not None and s is not None and _can_security(user):
+        from ..models import SecurityEvent as _SE
+        sec_unread = s.scalar(select(func.count(_SE.id)).where(_SE.read.is_(False),
+                     _SE.severity.in_(("high", "critical")))) or 0
+    show_wm = user is not None and user.role != "admin" and secp.get("watermark", True)
     return templates.TemplateResponse(request, name, {"user": user, "unread": unread, "flash": flash, "demo_on": demo,
                                                       "emerg_unread": emerg, "cm_unread": cm_unread,
                                                       "can_team_report": _can_team_report(s, user), "can_emergency": _can_emerg(user),
-                                                      # العلامة المائية لكل الحسابات عدا مدير المنصة (المالك)
-                                                      "wm": _watermark(user) if user is not None and user.role != "admin" else "",
+                                                      "can_security": _can_security(user), "sec_policy": secp, "sec_unread": sec_unread,
+                                                      # العلامة المائية لكل الحسابات عدا مدير المنصة (المالك)، ما لم تُعطّل من السياسة
+                                                      "wm": _watermark(user) if show_wm else "",
                                                       "voice_on": settings.voice_calls_enabled,
                                                       "outreach_on": settings.auto_outreach_enabled,
                                                       "can_contract_view": _can_doc_view(user, "contract"),
@@ -262,6 +279,26 @@ def _can_team_report(s, user) -> bool:
 def _can_emerg(user) -> bool:
     from ..emergency import can_access
     return can_access(user)
+
+
+def _can_security(user) -> bool:
+    if user is None:
+        return False
+    from .. import security as SEC
+    return SEC.can_security_perm(user, "security_center")
+
+
+def _sec_policy_flags(s, user) -> dict:
+    """ما يحتاجه المتصفح: تفعيل العلامة المائية/التعتيم/المؤشرات، ومعرفة أن المستخدم ليس المالك."""
+    if user is None or s is None:
+        return {}
+    try:
+        from .. import security as SEC
+        p = SEC.policy(s)
+        return {"watermark": bool(p.get("watermark")), "blur": bool(p.get("blur_on_blur")),
+                "hints": bool(p.get("hints")), "owner": user.role == "admin"}
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _watermark(user) -> str:
@@ -368,6 +405,29 @@ def _client_ip(request: Request) -> str | None:
     return client_ip(request.scope) or None
 
 
+def _establish_session(request: Request, s, user: User, portal: str, ok_url: str, fail_url: str):
+    """ينشئ جلسة مُتتبَّعة عبر محرّك الأمن ويضبط كوكي الجهاز. يعيد (المستخدم أو None، الاستجابة)."""
+    from .. import security as SEC
+    result, sid, tok, set_cookie = SEC.register_login(s, request, user, portal)
+    if result == "ok":
+        request.session.clear()
+        request.session.update({"uid": user.id, "sv": user.session_version, "portal": portal,
+                                "sid": sid, "lang": _remember_lang(request, user)})
+        resp = back(ok_url)
+        ok_user = user
+    else:
+        request.session.clear()
+        if result == "pending":
+            flash(request, "هذا جهاز جديد غير معتمد. أُرسل طلب اعتماد إلى الإدارة — تقدر تدخل بعد الموافقة.", "err")
+        else:
+            flash(request, "هذا الجهاز محظور من الدخول. تواصل مع الإدارة.", "err")
+        resp, ok_user = back(fail_url), None
+    if set_cookie:
+        resp.set_cookie(SEC.DEVICE_COOKIE, tok, max_age=60 * 60 * 24 * 365, httponly=True, samesite="lax",
+                        secure=settings.public_base_url.startswith("https"))
+    return ok_user, resp
+
+
 def _verify_code(request: Request, portal: str, code: str, s):
     from ..auth import OTPError, verify_code
     email = request.session.get(f"otp_{portal}")
@@ -376,11 +436,9 @@ def _verify_code(request: Request, portal: str, code: str, s):
     except OTPError as e:
         s.commit()  # حفظ عدّاد المحاولات
         flash(request, str(e), "err")
-        return None
-    request.session.clear()
-    request.session.update({"uid": user.id, "sv": user.session_version, "portal": portal,
-                            "lang": _remember_lang(request, user)})
-    return user
+        return None, back("/admin/login" if portal == "admin" else "/portal/login")
+    return _establish_session(request, s, user, portal, "/" if portal == "admin" else "/portal",
+                              "/admin/login" if portal == "admin" else "/portal/login")
 
 
 @app.post("/admin/login/request")
@@ -399,12 +457,12 @@ def staff_request_code(request: Request, email: str = Form(...), g_recaptcha_res
 
 @app.post("/admin/login/verify")
 def admin_verify(request: Request, code: str = Form(...), s=Depends(get_db, scope="function")):
-    return back("/" if _verify_code(request, "admin", code, s) else "/admin/login")
+    return _verify_code(request, "admin", code, s)[1]
 
 
 @app.post("/portal/login/verify")
 def staff_verify(request: Request, code: str = Form(...), s=Depends(get_db, scope="function")):
-    return back("/portal" if _verify_code(request, "staff", code, s) else "/portal/login")
+    return _verify_code(request, "staff", code, s)[1]
 
 
 @app.post("/admin/login/restart")
@@ -428,10 +486,9 @@ def admin_owner_link(request: Request, t: str = "", s=Depends(get_db, scope="fun
         flash(request, "الرابط غير صالح أو انتهت صلاحيته أو استُخدم من قبل.", "err")
         return back("/admin/login")
     audit(s, u, "login", u, portal="admin", method="owner_link")
-    request.session.clear()
-    request.session.update({"uid": u.id, "sv": u.session_version, "portal": "admin", "lang": _remember_lang(request, u)})
+    _, resp = _establish_session(request, s, u, "admin", "/", "/admin/login")
     flash(request, "دخلت برابط الطوارئ. حدّث كلمة سر بريد المنصة من «ربط بريد الشركة» حتى تعود أكواد الدخول.")
-    return back("/")
+    return resp
 
 
 @app.post("/admin/login/password")
@@ -446,9 +503,7 @@ def admin_bootstrap_password(request: Request, email: str = Form(...), password:
         flash(request, "البريد أو كلمة المرور غير صحيحة", "err")
         return back("/admin/login")
     audit(s, u, "login", u, portal="admin", method="bootstrap_password")
-    request.session.clear()
-    request.session.update({"uid": u.id, "sv": u.session_version, "portal": "admin", "lang": _remember_lang(request, u)})
-    return back("/")
+    return _establish_session(request, s, u, "admin", "/", "/admin/login")[1]
 
 
 def _remember_lang(request: Request, user: User) -> str:
@@ -541,6 +596,159 @@ def emergency_unban(request: Request, ip: str = Form(...), user: User = Depends(
     if E.unban(s, ip):
         flash(request, f"رُفع الحظر عن الجهاز {E.mask_ip(ip)}")
     return back("/emergency#scan")
+
+
+# ---------------------------------------------------------------- مركز الرقابة والأمن الرقمي
+
+def require_security(user: User = Depends(current_user)) -> User:
+    from .. import security as SEC
+    if not SEC.can_security_perm(user, "security_center"):
+        raise HTTPException(403, "مركز الرقابة والأمن الرقمي لمن يملك الصلاحية الأمنية فقط")
+    return user
+
+
+def _sec_need(user: User, perm: str) -> None:
+    from .. import security as SEC
+    if not SEC.can_security_perm(user, perm):
+        raise HTTPException(403, "لا تملك هذه الصلاحية الأمنية")
+
+
+@app.get("/security", response_class=HTMLResponse)
+def security_page(request: Request, sev: str = "", kind: str = "", who: str = "",
+                  user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    from .. import security as SEC
+    cs = SEC.can_security_perm
+    staff = list(s.scalars(select(User).where(User.role == "rep").order_by(User.active.desc(), User.name)))
+    devmap = {u.id: SEC.devices_of(s, u.id) for u in staff}
+    page = render(request, "security.html", user, s,
+                  counts=SEC.counts(s), online=SEC.active_sessions(s), pending=SEC.pending_devices(s),
+                  evs=SEC.events(s, sev, kind, who, limit=250), KIND_AR=SEC.KIND_AR, SEV_AR=SEC.SEV_AR,
+                  policy=SEC.policy(s), staff=staff, devmap=devmap, suspended=[u for u in staff if not u.active],
+                  sev=sev, kind=kind, who=who,
+                  can_approve=cs(user, "approve_devices"), can_suspend=cs(user, "suspend_accounts"),
+                  can_policy=cs(user, "manage_security_policy"), can_log=cs(user, "view_security_log"))
+    SEC.mark_read(s)
+    return page
+
+
+@app.get("/security/feed.json")
+def security_feed(user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    """تحديث لحظي بالاستطلاع: الأرقام، أحدث حدث حرج/مرتفع، وعدد المتصلين — بلا بيانات حساسة."""
+    from .. import security as SEC
+    c = SEC.counts(s)
+    latest = SEC.events(s, limit=8)
+    top = next((e for e in latest if e["severity"] in ("high", "critical")), None)
+    return {"counts": c, "online": c["online"],
+            "alert": ({"id": top["id"], "sev": top["severity"], "text": f"{top['sev_ar']} — {top['kind_ar']}"
+                       + (f" ({top['user']})" if top["user"] else ""), "critical": top["severity"] == "critical"}
+                      if top else None),
+            "recent": [{"id": e["id"], "sev": e["severity"], "kind": e["kind_ar"], "user": e["user"],
+                        "at": fmt(e["at"], False)} for e in latest]}
+
+
+@app.post("/security/device/{did}/{action}")
+def security_device_action(did: int, action: str, request: Request,
+                           user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    from .. import security as SEC
+    _sec_need(user, "approve_devices")
+    fn = {"approve": SEC.approve_device, "reject": SEC.reject_device, "block": SEC.block_device}.get(action)
+    if fn is None:
+        raise HTTPException(404)
+    kd = fn(s, did, user)
+    if kd is None:
+        raise HTTPException(404)
+    flash(request, {"approve": "اعتُمد الجهاز — يقدر الموظف يدخل منه.",
+                    "reject": "رُفض الجهاز وأُغلقت جلساته.",
+                    "block": "حُظر الجهاز وأُغلقت جلساته."}[action])
+    return back(request.headers.get("referer") or "/security")
+
+
+@app.post("/security/session/end")
+def security_end_session(request: Request, sid: str = Form(...),
+                         user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    from .. import security as SEC
+    _sec_need(user, "suspend_accounts")
+    flash(request, "أُنهيت جلسة الجهاز فورًا." if SEC.end_session(s, sid, user) else "الجلسة غير نشطة.", )
+    return back(request.headers.get("referer") or "/security")
+
+
+@app.post("/security/user/{uid}/{action}")
+def security_user_action(uid: int, action: str, request: Request,
+                         user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    from .. import security as SEC
+    from ..permissions import is_admin
+    target = s.get(User, uid) or _404()
+    if is_admin(target) and target.id != user.id and user.role != "admin":
+        raise HTTPException(403, "لا يمكن تنفيذ هذا الإجراء على هذا الحساب")
+    if action == "logout-all":
+        _sec_need(user, "suspend_accounts")
+        n = SEC.logout_all(s, target, user)
+        flash(request, f"أُنهيت كل جلسات {target.name} ({n}) من كل الأجهزة.")
+    elif action == "suspend":
+        _sec_need(user, "suspend_accounts")
+        if target.id == user.id:
+            raise HTTPException(403, "لا يمكنك إيقاف حسابك")
+        SEC.suspend(s, target, user)
+        flash(request, f"أُوقف حساب {target.name} فورًا وأُلغيت جلساته ورموزه.")
+    elif action == "reactivate":
+        _sec_need(user, "suspend_accounts")
+        SEC.reactivate(s, target, user)
+        flash(request, f"أُعيد تفعيل حساب {target.name}.")
+    else:
+        raise HTTPException(404)
+    return back(request.headers.get("referer") or "/security")
+
+
+@app.post("/security/policy")
+async def security_policy(request: Request, user: User = Depends(require_security), s=Depends(get_db, scope="function")):
+    from .. import security as SEC
+    _sec_need(user, "manage_security_policy")
+    form = await request.form()
+    patch = {"device_mode": form.get("device_mode") or "moderate",
+             "auto_action": form.get("auto_action") or "off",
+             "watermark": form.get("watermark") == "on", "blur_on_blur": form.get("blur_on_blur") == "on",
+             "hints": form.get("hints") == "on"}
+    cur = SEC.set_policy(s, patch, by=user.name)
+    SEC.record(s, "policy_change", "medium", user=None, actor_name=user.name,
+               detail=f"تحديث السياسة: أجهزة={cur['device_mode']}، إيقاف تلقائي={cur['auto_action']}.", notify=False)
+    flash(request, "حُفظت السياسة الأمنية.")
+    return back("/security#policy")
+
+
+@app.post("/security/hint")
+async def security_hint(request: Request, s=Depends(get_db, scope="function")):
+    """مؤشّر تصوير/نسخ من المتصفح — تسجيل فقط (ردع)، بلا إيقاف تلقائي. يعمل من أي بوابة."""
+    from .. import security as SEC
+    uid, sid = request.session.get("uid"), request.session.get("sid")
+    if not uid:
+        return {"ok": False}
+    import time as _t
+    form = await request.form()
+    kind = "screenshot_hint" if (form.get("kind") == "screenshot") else "copy_hint"
+    throttle = f"{kind}:{sid}"
+    if _t.time() - SEC._SEEN.get(throttle, 0) < 20:  # لا يُسجَّل أكثر من مرة كل 20 ثانية
+        return {"ok": True}
+    SEC._SEEN[throttle] = _t.time()
+    u = s.get(User, uid)
+    if u is not None and not (u.role == "admin"):  # المالك مُستثنى من مؤشرات التصوير
+        SEC.record(s, kind, "low", user=u, request=request, page=(form.get("page") or "")[:300],
+                   detail="مؤشّر من المتصفح (غير مؤكد تقنيًا على الويب).", notify=False)
+    return {"ok": True}
+
+
+@app.post("/security/enrich")
+async def security_enrich(request: Request, s=Depends(get_db, scope="function")):
+    """إثراء بيانات الجلسة الحالية من المتصفح (المقاس، المنطقة الزمنية) — لا بيانات حساسة."""
+    from ..models import LoginSession
+    sid = request.session.get("sid")
+    if not sid:
+        return {"ok": False}
+    form = await request.form()
+    ls = s.scalar(select(LoginSession).where(LoginSession.sid == sid, LoginSession.status == "active"))
+    if ls is not None:
+        ls.screen = (form.get("screen") or "")[:40]
+        ls.tz = (form.get("tz") or "")[:60]
+    return {"ok": True}
 
 
 @app.get("/healthz")
@@ -3598,14 +3806,14 @@ def weekly_report_page(request: Request, day: str = "", user: User = Depends(req
 
 def _perm_form(form) -> tuple[str, str, dict]:
     from ..docs import doc_perms
-    from ..permissions import ACTION_PERMS, DATA_PERMS, PROFILES
-    # صلاحيات العقود والعروض مستقلة عن إعداد المبيعات: تُقرأ دائمًا من النموذج (تبدأ مغلقة)
-    doc_sel = {k: form.get(k) == "on" for k in doc_perms()}
+    from ..permissions import ACTION_PERMS, DATA_PERMS, PROFILES, SECURITY_PERMS
+    # صلاحيات العقود والعروض والأمن مستقلة عن إعداد المبيعات: تُقرأ دائمًا من النموذج (تبدأ مغلقة)
+    indep = {k: form.get(k) == "on" for k in list(doc_perms()) + list(SECURITY_PERMS)}
     profile = form.get("profile") or "sales_rep"
     if profile in PROFILES and profile != "custom" and not form.get("customize"):
-        return profile, PROFILES[profile]["scope"], {**dict(PROFILES[profile]["perms"]), **doc_sel}
+        return profile, PROFILES[profile]["scope"], {**dict(PROFILES[profile]["perms"]), **indep}
     perms = {k: form.get(k) == "on" for k in list(DATA_PERMS) + list(ACTION_PERMS)}
-    perms.update(doc_sel)
+    perms.update(indep)
     scope = form.get("scope") if form.get("scope") in ("own", "team", "all") else "own"
     return "custom" if form.get("customize") else profile, scope, perms
 
@@ -3618,9 +3826,10 @@ def staff_page(request: Request, user: User = Depends(require_manager), s=Depend
     counts = {u.id: s.scalar(select(func.count(Company.id)).where(Company.owner_id == u.id)) or 0 for u in users}
     audit_rows = list(s.scalars(select(AuditLog).where(AuditLog.action != "login").order_by(AuditLog.id.desc()).limit(60)))
     from ..auth import mail_ready
+    from ..permissions import SECURITY_PERMS
     return render(request, "staff.html", user, s, users=users, counts=counts, audit_rows=audit_rows, describe=describe,
                   PROFILES=PROFILES, SCOPES=SCOPES, DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
-                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(),
+                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(), SECURITY_PERMS=SECURITY_PERMS,
                   portal_link=settings.public_base_url.rstrip("/") + "/portal/login", mail_ok=mail_ready(s))
 
 
@@ -3662,10 +3871,13 @@ def staff_edit(uid: int, request: Request, q: str = "", user: User = Depends(req
     colleagues = list(s.scalars(select(User).where(User.active.is_(True), User.id != uid).order_by(User.name)))
     audit_rows = list(s.scalars(select(AuditLog).where(AuditLog.target_user_id == uid).order_by(AuditLog.id.desc()).limit(40)))
     open_tasks = s.scalar(select(func.count(Task.id)).where(Task.owner_id == uid, Task.status == "open")) or 0
+    from ..permissions import SECURITY_PERMS
+    from .. import security as SEC
     return render(request, "staff_edit.html", user, s, u=u, assigned=assigned, found=found, q=q, colleagues=colleagues,
                   audit_rows=audit_rows, open_tasks=open_tasks, PROFILES=PROFILES, SCOPES=SCOPES,
                   DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
-                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms())
+                  DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(), SECURITY_PERMS=SECURITY_PERMS,
+                  sec_devices=SEC.devices_of(s, uid), sec_sessions=[x for x in SEC.active_sessions(s) if x["user_id"] == uid])
 
 
 @app.post("/staff/{uid}/update")

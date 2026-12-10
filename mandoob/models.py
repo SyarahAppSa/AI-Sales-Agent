@@ -1015,3 +1015,75 @@ class CustomerMailFile(Base):
     mime: Mapped[str] = mapped_column(String(120), default="application/octet-stream")
     size: Mapped[int] = mapped_column(Integer, default=0)
     data: Mapped[Optional[bytes]] = mapped_column(LargeBinary)
+
+
+# ---------------------------------------------------------------- مركز الرقابة والأمن الرقمي
+
+
+class KnownDevice(Base):
+    """جهاز معروف لموظف. التعريف عبر بصمة ثابتة (كوكي did لكل متصفح). يُعتمد مرة واحدة من الإدارة
+    ثم تُقبل جلساته؛ الموظف لا يعتمد جهازه بنفسه."""
+    __tablename__ = "known_devices"
+    __table_args__ = (UniqueConstraint("user_id", "fingerprint", name="uq_known_device"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    label: Mapped[str] = mapped_column(String(160), default="")       # المتصفح على النظام
+    os: Mapped[str] = mapped_column(String(60), default="")
+    browser: Mapped[str] = mapped_column(String(60), default="")
+    device_type: Mapped[str] = mapped_column(String(20), default="")  # desktop / mobile / tablet
+    brand: Mapped[str] = mapped_column(String(40), default="")
+    trusted: Mapped[bool] = mapped_column(Boolean, default=False)
+    blocked: Mapped[bool] = mapped_column(Boolean, default=False)
+    approved_by: Mapped[Optional[int]] = mapped_column(Integer)
+    approved_by_name: Mapped[str] = mapped_column(String(120), default="")
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    first_ip_masked: Mapped[str] = mapped_column(String(64), default="")
+    last_ip_masked: Mapped[str] = mapped_column(String(64), default="")
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    login_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class LoginSession(Base):
+    """جلسة دخول فعلية (جهاز متصل الآن). sid عشوائي يُخزَّن داخل كوكي الجلسة الموقّع."""
+    __tablename__ = "login_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    user_name: Mapped[str] = mapped_column(String(120), default="")
+    device_id: Mapped[Optional[int]] = mapped_column(ForeignKey("known_devices.id"), index=True)
+    portal: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(12), default="active", index=True)  # active/ended/revoked
+    ip_masked: Mapped[str] = mapped_column(String(64), default="")
+    ua: Mapped[str] = mapped_column(String(300), default="")
+    os: Mapped[str] = mapped_column(String(60), default="")
+    browser: Mapped[str] = mapped_column(String(60), default="")
+    device_type: Mapped[str] = mapped_column(String(20), default="")
+    brand: Mapped[str] = mapped_column(String(40), default="")
+    screen: Mapped[str] = mapped_column(String(40), default="")
+    tz: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    ended_reason: Mapped[str] = mapped_column(String(60), default="")
+
+
+class SecurityEvent(Base):
+    """السجل الأمني المركزي — غير قابل لتعديل الموظف أو حذفه. يوثّق المخالفات والإجراءات الأمنية (حتى إجراءات الإدارة)."""
+    __tablename__ = "security_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)
+    severity: Mapped[str] = mapped_column(String(10), default="low", index=True)  # low/medium/high/critical
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, index=True)
+    user_name: Mapped[str] = mapped_column(String(120), default="")
+    actor_name: Mapped[str] = mapped_column(String(120), default="")   # من نفّذ الإجراء الإداري (إن وُجد)
+    ip_masked: Mapped[str] = mapped_column(String(64), default="")
+    os: Mapped[str] = mapped_column(String(60), default="")
+    browser: Mapped[str] = mapped_column(String(60), default="")
+    device_type: Mapped[str] = mapped_column(String(20), default="")
+    page: Mapped[str] = mapped_column(String(300), default="")
+    detail: Mapped[str] = mapped_column(String(500), default="")
+    action_taken: Mapped[str] = mapped_column(String(200), default="")
+    read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)

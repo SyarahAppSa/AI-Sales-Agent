@@ -13,7 +13,7 @@
 {% if user %}
 {% if user.role in ('admin','manager') %}{% set groups = [
   ('dash', 'grid', 'لوحة التحكم', '/', []),
-] + ([('emerg', 'bell', 'لوحة طوارئ', '/emergency', [])] if can_emergency else []) + [
+] + ([('emerg', 'bell', 'لوحة طوارئ', '/emergency', [])] if can_emergency else []) + ([('sec', 'shield', 'مركز الرقابة والأمن', '/security', [])] if can_security else []) + [
   ('aicost', 'dollar', 'تكلفة الذكاء الاصطناعي', '/ai-costs', []),
   ('social', 'users', 'مواقع التواصل الاجتماعي', '/social', []),
   ('crm', 'building', 'عملاء CRM', '/crm', []),
@@ -54,7 +54,7 @@
         <button type="button" class="ghead" aria-expanded="{{ 'true' if ns.open else 'false' }}" title="{{ label }}">{{ icon(ic) }}<span class="lbl">{{ label }}</span>
           <svg class="chev" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
         <div class="gitems">
-        {% for h, l in items %}{% set on = is_on(h) == '1' %}<a href="{{ h }}" class="{{ 'on' if on }}" {% if on %}aria-current="page"{% endif %}><span class="lbl">{{ l }}</span>{% if h == '/notifications' and unread %}<span class="count">{{ unread }}</span>{% endif %}{% if h == '/emergency' and emerg_unread %}<span class="count">{{ emerg_unread }}</span>{% endif %}{% if h == '/customer-mail' and cm_unread %}<span class="count">{{ cm_unread }}</span>{% endif %}</a>{% endfor %}
+        {% for h, l in items %}{% set on = is_on(h) == '1' %}<a href="{{ h }}" class="{{ 'on' if on }}" {% if on %}aria-current="page"{% endif %}><span class="lbl">{{ l }}</span>{% if h == '/notifications' and unread %}<span class="count">{{ unread }}</span>{% endif %}{% if h == '/emergency' and emerg_unread %}<span class="count">{{ emerg_unread }}</span>{% endif %}{% if h == '/security' and sec_unread %}<span class="count">{{ sec_unread }}</span>{% endif %}{% if h == '/customer-mail' and cm_unread %}<span class="count">{{ cm_unread }}</span>{% endif %}</a>{% endfor %}
         </div>
       </div>
     {% endif %}
@@ -119,4 +119,5 @@ note.textContent='التحديث التلقائي متوقف لأنك تعدّل
 setInterval(function(){var a=document.activeElement;var editing=a&&/INPUT|SELECT|TEXTAREA/.test(a.tagName);
  if(dirty||editing){note.style.display='block';return}location.reload()},sec*1000)})();
 </script>
+{% if user and sec_policy %}<script>window.SECPOLICY={{ sec_policy|tojson }};</script><script src="/static/security.js?v={{ css_v }}" defer></script>{% endif %}
 </body></html>
