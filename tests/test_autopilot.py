@@ -213,6 +213,18 @@ def test_subscribe_existing_flips_consent_and_lifts_suppression():
         assert okc is True                  # الموافقة أصبحت ممنوحة وأُزيل الإيقاف
 
 
+def test_report_text_gated_on_auto_mode():
+    with session_scope() as s:
+        AP.set_settings(s, {"auto_mode": False}, by="t")
+        assert AP.report_text(s) is None            # صامت ما لم يُفعّل التشغيل الذاتي
+    with session_scope() as s:
+        AP.set_settings(s, {"auto_mode": True}, by="t")
+    with session_scope() as s:
+        txt = AP.report_text(s, "daily")
+        assert txt and "الوكيل المشرف" in txt
+        AP.set_settings(s, {"auto_mode": False}, by="t")
+
+
 def test_subscribe_route_public():
     with TestClient(app) as cl:
         assert cl.get("/subscribe").status_code == 200

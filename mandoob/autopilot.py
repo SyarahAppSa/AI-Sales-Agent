@@ -346,3 +346,39 @@ def tick() -> dict:
         o = orchestrate(s)
         out["attached"], out["launched"] = o["attached"], o["launched"]
     return out
+
+
+# ---------------------------------------------------------------- تقرير نصّي للتواتر (3 ساعات/يومي)
+
+def report_text(s, period: str = "3h") -> str | None:
+    """ملخّص عربي موجز لتقرير الوكيل المشرف. يعيد None إذا كان التشغيل الذاتي موقوفًا
+    (احترامًا لطلب «التقارير فقط بعد التفعيل»)."""
+    st = settings(s)
+    if not st.get("auto_mode"):
+        return None
+    m = metrics(s)
+    gate = "يُرسل" if (st.get("master_on") and (st.get("email_daily_cap") or 0) > 0) else "تحضير فقط (المحرّك/السقف غير مفعّل)"
+    head = "تقرير الوكيل المشرف — ملخّص يومي" if period == "daily" else "تقرير الوكيل المشرف — كل ٣ ساعات"
+    lines = [
+        f"🛰️ {head}",
+        f"الحالة: تشغيل ذاتي مُفعّل — {gate} — هدف يومي {st.get('daily_target', 0)}",
+        f"مؤهّلون: {m['eligible']:,} | بريد موثّق: {m['verified_email']:,} | اكتُشف اليوم: {m['discovered_today']:,}",
+        f"أُرسل اليوم: {m['sent_today']:,} (إجمالي {m['sent_total']:,}) | تعذّر: {m['failed_total']:,} | ألغوا الاشتراك اليوم: {m['opt_outs_today']:,}",
+        f"ردود اليوم: {m['replies_today']:,} | طلبات عرض: {m['quote_requests_today']:,} | تكلفة الذكاء اليوم: ${m['cost_today_usd']}",
+    ]
+    if m.get("by_activity"):
+        top = "، ".join(f"{r['label']} ({r['count']:,})" for r in m["by_activity"][:3])
+        lines.append(f"أعلى الأنشطة: {top}")
+    return "\n".join(lines)
+
+
+def _main() -> None:
+    import sys
+    period = sys.argv[1] if len(sys.argv) > 1 else "3h"
+    with session_scope() as s:
+        txt = report_text(s, period)
+    print(txt if txt else "SUPERVISOR_IDLE")
+
+
+if __name__ == "__main__":
+    _main()
