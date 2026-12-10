@@ -14,9 +14,10 @@
 
 <div class="mon-grid sec-tiles">
   <div class="mon-tile"><div class="mt">اكتُشفت اليوم</div><div class="mv" id="m-disc">{{ "{:,}".format(m.discovered_today) }}</div><div class="mh">منشآت جديدة</div></div>
-  <div class="mon-tile"><div class="mt">بريد موثّق</div><div class="mv" id="m-ver">{{ "{:,}".format(m.verified_email) }}</div><div class="mh">إجمالي</div></div>
+  <a class="mon-tile" href="/marketing/supervisor/breakdown?bucket=verified_email"><div class="mt">بريد موثّق (الكل)</div><div class="mv" id="m-ver">{{ "{:,}".format(m.verified_email) }}</div><div class="mh">يشمل {{ "{:,}".format(m.customers_with_email or 0) }} عميلًا حاليًا ←</div></a>
+  <a class="mon-tile" href="/marketing/supervisor/breakdown?bucket=marketable"><div class="mt">قابل للتسويق</div><div class="mv" id="m-mkt">{{ "{:,}".format(m.marketable or 0) }}</div><div class="mh">بريد موثّق، ليس عميلًا ←</div></a>
   <div class="mon-tile"><div class="mt">قيد الاستكمال</div><div class="mv">{{ "{:,}".format(m.pending) }}</div><div class="mh">لم يُثبت بريدها</div></div>
-  <div class="mon-tile ok"><div class="mt">مؤهّلة للإرسال</div><div class="mv" id="m-elig">{{ "{:,}".format(m.eligible) }}</div><div class="mh">بريد + أساس موافقة</div></div>
+  <a class="mon-tile ok" href="/marketing/supervisor/breakdown?bucket=eligible"><div class="mt">مؤهّلة للإرسال</div><div class="mv" id="m-elig">{{ "{:,}".format(m.eligible) }}</div><div class="mh">بريد + أساس موافقة ←</div></a>
   <div class="mon-tile ok"><div class="mt">أُرسلت اليوم</div><div class="mv" id="m-sent">{{ "{:,}".format(m.sent_today) }}</div><div class="mh">من {{ "{:,}".format(m.sent_total) }} إجمالًا</div></div>
   <div class="mon-tile{{ ' bad' if m.failed_total }}"><div class="mt">تعذّر إرسالها</div><div class="mv" id="m-fail">{{ "{:,}".format(m.failed_total) }}</div><div class="mh">يحتاج مراجعة</div></div>
   <div class="mon-tile"><div class="mt">ردّت</div><div class="mv">{{ "{:,}".format(m.replies_today) }}</div><div class="mh">اليوم</div></div>

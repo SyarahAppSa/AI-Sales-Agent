@@ -278,6 +278,49 @@ def _by_dim(s, dim, where_ids, top=8):
     return [{"label": (r[0] or "—"), "count": r[1]} for r in rows]
 
 
+def breakdown(s, bucket: str = "marketable", limit: int = 300) -> dict:
+    """الشركات خلف كل رقم في التقرير مع سبب الإدراج/الاستبعاد والأساس — شفافية الأهلية.
+
+    buckets: marketable | verified_email | eligible | customers | no_activity
+    """
+    from sqlalchemy import or_ as _or
+    from . import marketing as MK
+    with_email_ids = select(Contact.company_id).where(Contact.kind == "email", Contact.verified.is_(True))
+    base = select(Company).where(Company.is_test.is_(False))
+    labels = {"marketable": "قابل للتسويق (بريد موثّق، ليس عميلًا حاليًا)",
+              "verified_email": "لديه بريد موثّق (يشمل العملاء الحاليين)",
+              "eligible": "مؤهّل الآن (أساس موافقة ممنوح)",
+              "customers": "عملاء حاليون لديهم بريد موثّق",
+              "no_activity": "بلا نشاط مصنّف (—)"}
+    if bucket == "verified_email":
+        q = base.where(Company.id.in_(with_email_ids))
+    elif bucket == "eligible":
+        granted = select(Consent.company_id).where(Consent.channel == "email", Consent.granted.is_(True))
+        denied = select(Consent.company_id).where(Consent.channel == "email", Consent.granted.is_(False))
+        q = base.where(Company.is_existing_customer.is_(False), Company.do_not_contact.is_(False),
+                       Company.stage != "do_not_contact", Company.id.in_(with_email_ids),
+                       Company.id.in_(granted), Company.id.notin_(denied))
+    elif bucket == "customers":
+        q = base.where(Company.is_existing_customer.is_(True), Company.id.in_(with_email_ids))
+    elif bucket == "no_activity":
+        q = base.where(_or(Company.activity == "", Company.activity.is_(None)))
+    else:
+        bucket = "marketable"
+        q = base.where(Company.is_existing_customer.is_(False), Company.do_not_contact.is_(False),
+                       Company.stage != "do_not_contact", Company.id.in_(with_email_ids))
+    total = s.scalar(select(func.count()).select_from(q.subquery())) or 0
+    rows = []
+    for c in s.scalars(q.order_by(Company.priority.desc(), Company.id).limit(limit)):
+        ok, why = MK.marketable(s, c, "email")
+        bases = sorted({r.basis for r in s.scalars(
+            select(Consent).where(Consent.company_id == c.id, Consent.channel == "email"))})
+        em = c.primary("email")
+        rows.append({"id": c.id, "name": c.name, "activity": c.activity or "—", "city": c.city or "—",
+                     "email": (em.value if em else "—"), "eligible": ok, "reason": why,
+                     "basis": "، ".join(bases) or "—"})
+    return {"bucket": bucket, "label": labels.get(bucket, bucket), "total": total, "shown": len(rows), "rows": rows}
+
+
 def metrics(s) -> dict:
     """أرقام القمع للتقرير: اكتشاف، تحقّق، أهلية، إرسال، تسليم، ردود، طلبات عرض، إيقاف، تكلفة."""
     start, end = _today_bounds()
@@ -286,6 +329,12 @@ def metrics(s) -> dict:
         Company.is_test.is_(False), Company.first_found_at >= start, Company.first_found_at < end)) or 0
     verified_email = s.scalar(select(func.count(Company.id)).where(
         Company.is_test.is_(False), Company.id.in_(with_email_ids))) or 0
+    # القابل للتسويق فعلًا: بريد موثّق مع استبعاد العملاء الحاليين والموقوفين (الرقم الحقيقي للقمع)
+    marketable = s.scalar(select(func.count(Company.id)).where(
+        Company.is_test.is_(False), Company.is_existing_customer.is_(False),
+        Company.do_not_contact.is_(False), Company.stage != "do_not_contact",
+        Company.id.in_(with_email_ids))) or 0
+    customers_with_email = max(0, verified_email - marketable)
     pending = s.scalar(select(func.count(Company.id)).where(
         Company.is_test.is_(False), Company.data_status != "complete")) or 0
     eligible = eligible_count(s)
@@ -305,7 +354,8 @@ def metrics(s) -> dict:
     verified_ids = [r[0] for r in s.execute(select(Company.id).where(
         Company.is_test.is_(False), Company.id.in_(with_email_ids)).limit(20000)).all()]
     cost_today = _ai_cost_today(s)
-    return {"discovered_today": discovered_today, "verified_email": verified_email, "pending": pending,
+    return {"discovered_today": discovered_today, "verified_email": verified_email,
+            "marketable": marketable, "customers_with_email": customers_with_email, "pending": pending,
             "eligible": eligible, "sent_today": sent_today, "sent_total": sent_total,
             "failed_total": failed_total, "opt_outs_today": opt_outs_today,
             "quote_requests_today": quote_requests_today or 0, "replies_today": replies_today,
@@ -362,7 +412,7 @@ def report_text(s, period: str = "3h") -> str | None:
     lines = [
         f"🛰️ {head}",
         f"الحالة: تشغيل ذاتي مُفعّل — {gate} — هدف يومي {st.get('daily_target', 0)}",
-        f"مؤهّلون: {m['eligible']:,} | بريد موثّق: {m['verified_email']:,} | اكتُشف اليوم: {m['discovered_today']:,}",
+        f"مؤهّلون (موافقة ممنوحة): {m['eligible']:,} | قابل للتسويق: {m.get('marketable', 0):,} | بريد موثّق إجمالًا: {m['verified_email']:,} (منها عملاء حاليون: {m.get('customers_with_email', 0):,}) | اكتُشف اليوم: {m['discovered_today']:,}",
         f"أُرسل اليوم: {m['sent_today']:,} (إجمالي {m['sent_total']:,}) | تعذّر: {m['failed_total']:,} | ألغوا الاشتراك اليوم: {m['opt_outs_today']:,}",
         f"ردود اليوم: {m['replies_today']:,} | طلبات عرض: {m['quote_requests_today']:,} | تكلفة الذكاء اليوم: ${m['cost_today_usd']}",
     ]

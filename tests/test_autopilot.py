@@ -236,3 +236,37 @@ def test_subscribe_route_public():
                      .where(Contact.value == "routed@rt.example"))
         assert c is not None
         _cids.append(c.id)
+
+
+def test_metrics_marketable_and_breakdown():
+    """المقاييس تميّز القابل للتسويق عن البريد الموثّق، وتفصيل الأهلية يُرجع سببًا لكل شركة."""
+    with session_scope() as s:
+        m = AP.metrics(s)
+        assert "marketable" in m and "customers_with_email" in m
+        assert m["verified_email"] >= m["marketable"] >= m["eligible"]
+        # حالة السطر = حالة marketable()
+        bd = AP.breakdown(s, "marketable")
+        assert bd["bucket"] == "marketable" and bd["total"] >= 1
+        for r in bd["rows"]:
+            assert (r["reason"] == "مؤهّل") == r["eligible"]
+        # شركة جديدة بلا موافقة ⇒ قابلة للتسويق لكن غير مؤهّلة بسبب غياب الأساس
+        fresh = _co(s, "دال-بريك", f"brk@{DOM}")
+        s.flush()
+        bd2 = AP.breakdown(s, "marketable")
+        row = next(r for r in bd2["rows"] if r["id"] == fresh.id)
+        assert not row["eligible"] and ("أساس" in row["reason"] or "موافقة" in row["reason"])
+        # منح موافقة ⇒ تظهر مؤهّلة في bucket=eligible
+        s.add(Consent(company_id=fresh.id, channel="email", basis="explicit", granted=True))
+        s.flush()
+        elig = AP.breakdown(s, "eligible")
+        assert any(r["id"] == fresh.id and r["eligible"] for r in elig["rows"])
+
+
+def test_supervisor_breakdown_page_renders():
+    """صفحة تفصيل الأهلية تُصيّر لكل التصنيفات بصلاحية المدير."""
+    with TestClient(app) as c:
+        otp_login(c, ADMIN, "admin")
+        for b in ("marketable", "verified_email", "eligible", "customers", "no_activity"):
+            r = c.get(f"/marketing/supervisor/breakdown?bucket={b}")
+            assert r.status_code == 200 and "الشركات خلف الرقم" in r.text
+        assert "قابل للتسويق" in c.get("/marketing/supervisor").text

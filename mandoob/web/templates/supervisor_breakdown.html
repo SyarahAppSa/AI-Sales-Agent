@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}تفصيل الأهلية — {{ label }}{% endblock %}{% block content %}
+<div class="dash-head"><div>
+  <h1>تفصيل الأرقام — الشركات خلف الرقم</h1>
+  <div class="date">{{ label }} · الإجمالي {{ total|int }} · معروض {{ shown }} (أعلى الأولوية أولًا)</div>
+</div>
+<a class="btn" href="/marketing/supervisor">عودة للمشرف</a></div>
+
+<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0">
+  {% set buckets = [("eligible","مؤهّل الآن"),("marketable","قابل للتسويق"),("verified_email","بريد موثّق (الكل)"),("customers","عملاء حاليون"),("no_activity","بلا نشاط —")] %}
+  {% for key,lbl in buckets %}
+    <a class="pill {{ 'ok' if key==bucket else '' }}" href="/marketing/supervisor/breakdown?bucket={{ key }}">{{ lbl }}</a>
+  {% endfor %}
+</div>
+
+<table class="tbl">
+  <thead><tr><th>#</th><th>الشركة</th><th>النشاط</th><th>المدينة</th><th>البريد</th><th>الحالة</th><th>السبب</th><th>الأساس</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.id }}</td>
+      <td><a href="/companies/{{ r.id }}">{{ r.name }}</a></td>
+      <td>{{ r.activity }}</td>
+      <td>{{ r.city }}</td>
+      <td style="direction:ltr;text-align:right">{{ r.email }}</td>
+      <td><span class="pill {{ 'ok' if r.eligible else 'warn' }}">{{ 'مؤهّل' if r.eligible else 'غير مؤهّل' }}</span></td>
+      <td>{{ r.reason }}</td>
+      <td>{{ r.basis }}</td>
+    </tr>
+  {% endfor %}
+  {% if not rows %}<tr><td colspan="8">لا توجد شركات في هذا التصنيف.</td></tr>{% endif %}
+  </tbody>
+</table>
+{% endblock %}

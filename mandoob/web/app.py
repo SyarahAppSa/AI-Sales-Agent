@@ -829,6 +829,14 @@ def marketing_supervisor_feed(user: User = Depends(require_marketing), s=Depends
     return {"m": AP.metrics(s), "auto_mode": bool(AP.settings(s).get("auto_mode"))}
 
 
+@app.get("/marketing/supervisor/breakdown", response_class=HTMLResponse)
+def marketing_supervisor_breakdown(request: Request, bucket: str = "marketable",
+                                   user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import autopilot as AP
+    data = AP.breakdown(s, bucket)
+    return render(request, "supervisor_breakdown.html", user, s, **data)
+
+
 @app.post("/marketing/supervisor/settings")
 async def marketing_supervisor_settings(request: Request, user: User = Depends(require_marketing),
                                         s=Depends(get_db, scope="function")):
