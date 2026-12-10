@@ -2866,8 +2866,12 @@ def companies(request: Request, status: str = "complete", q: str = "", city: str
               page: int = 1, source: str = "", operator: str = "", signals: str = "", kind: str = "",
               owner: str = "", contact: str = "", found: str = "", user: User = Depends(current_user), s=Depends(get_db, scope="function")):
     from ..models import CompanySignal
+    from sqlalchemy.orm import selectinload, joinedload
     qq = _companies_query(user, status, q, city, sector, source, operator, signals, kind, owner, contact, found)
     total = s.scalar(select(func.count()).select_from(qq.subquery())) or 0
+    # تحميل مُسبق للعلاقات لإلغاء استعلامات N+1 (كانت ~300-400 استعلام/صفحة)
+    qq = qq.options(selectinload(Company.contacts), selectinload(Company.sources),
+                    joinedload(Company.owner), joinedload(Company.campaign), joinedload(Company.category))
     rows = list(s.scalars(qq.order_by(Company.first_found_at.desc()).offset((page - 1) * 50).limit(50)))
     counts = {st: s.scalar(scope_companies(select(func.count(Company.id)), user).where(Company.data_status == st)) or 0
               for st in ("complete", "incomplete")}

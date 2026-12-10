@@ -24,6 +24,8 @@ engine = create_engine(
     connect_args={"check_same_thread": False, "timeout": 30} if _is_sqlite else {},
     pool_pre_ping=True,
     future=True,
+    # ضبط تجمّع الاتصالات لإعداد ويب+عامل على Postgres (تجنّب نفاد الاتصالات تحت الضغط)
+    **({} if _is_sqlite else {"pool_size": 10, "max_overflow": 20, "pool_recycle": 1800, "pool_timeout": 30}),
 )
 
 if _is_sqlite:
@@ -62,6 +64,39 @@ def init_db() -> None:
     from . import models  # noqa: F401  تسجيل الجداول
     Base.metadata.create_all(engine)
     _add_missing_columns()
+    _ensure_indexes()
+
+
+# فهارس أداء على الجداول الموجودة (create_all لا ينشئها على جدول قائم).
+# أعمدة تُرشَّح/تُرتَّب كثيرًا في قوائم الشركات ولوحة التحكم والأهلية.
+_PERF_INDEXES = [
+    ("ix_companies_owner_id", "companies", "owner_id"),
+    ("ix_companies_data_status", "companies", "data_status"),
+    ("ix_companies_first_found_at", "companies", "first_found_at"),
+    ("ix_companies_ds_found", "companies", "data_status, first_found_at"),
+    ("ix_companies_city", "companies", "city"),
+    ("ix_companies_sector_key", "companies", "sector_key"),
+    ("ix_companies_stage", "companies", "stage"),
+    ("ix_companies_contact_status", "companies", "contact_status"),
+    ("ix_companies_name", "companies", "name"),
+    ("ix_contacts_company_id", "contacts", "company_id"),
+    ("ix_contacts_kind_verified", "contacts", "kind, verified"),
+]
+
+
+def _ensure_indexes() -> None:
+    """ينشئ فهارس الأداء إن غابت (آمن للتكرار). غير معطِّل للتشغيل إن فشل أحدها."""
+    from sqlalchemy import inspect, text
+    insp = inspect(engine)
+    for name, table, cols in _PERF_INDEXES:
+        try:
+            if not insp.has_table(table):
+                continue
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({cols})"))
+        except Exception as e:  # noqa: BLE001 - لا نُسقط الإقلاع بسبب فهرس
+            import logging
+            logging.getLogger(__name__).warning("index %s failed: %s", name, e)
 
 
 def _add_missing_columns() -> None:
