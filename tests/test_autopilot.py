@@ -16,6 +16,7 @@ ADMIN = "admin@sayaraup.test"
 TAG = "APTEST"
 DOM = "aptest.example"
 _cids: list[int] = []
+_camp_ids: list[int] = []
 
 
 def _co(s, name, email):
@@ -41,9 +42,14 @@ def setup_module():
 
 def teardown_module():
     from mandoob.db import engine
+    from mandoob.models import MarketingSend
     with engine.begin() as cx:
         cx.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        if _camp_ids:
+            cx.execute(delete(MarketingSend).where(MarketingSend.campaign_id.in_(_camp_ids)))
+            cx.execute(delete(MarketingCampaign).where(MarketingCampaign.id.in_(_camp_ids)))
         if _cids:
+            cx.execute(delete(MarketingSend).where(MarketingSend.company_id.in_(_cids)))
             cx.execute(delete(Suppression).where(Suppression.company_id.in_(_cids)))
             cx.execute(delete(Consent).where(Consent.company_id.in_(_cids)))
             cx.execute(delete(Contact).where(Contact.company_id.in_(_cids)))
@@ -121,3 +127,100 @@ def test_supervisor_page_renders():
         assert c.get("/marketing/supervisor/feed.json").json().get("m") is not None
         # زر الإيقاف يعمل
         assert c.post("/marketing/engine/stop", follow_redirects=False).status_code == 303
+
+
+# ---------------------------------------------------------------- التشغيل الذاتي والقالب والاشتراك
+
+def test_ap_settings_persist():
+    """الإصلاح الجوهري: auto_mode/daily_target وقالب العرض يُحفظون فعلًا (كانوا يُسقَطون)."""
+    with session_scope() as s:
+        AP.set_settings(s, {"auto_mode": True, "daily_target": 25}, by="t")
+    with session_scope() as s:
+        st = AP.settings(s)
+        assert st["auto_mode"] is True and st["daily_target"] == 25
+        AP.set_settings(s, {"auto_mode": False}, by="t")
+
+
+def test_offer_template_roundtrip():
+    with session_scope() as s:
+        AP.set_offer_template(s, "عرض سيارة آب لـ {الشركة}", "مرحبًا فريق {الشركة}، لدينا عرض.", 0, by="t")
+    with session_scope() as s:
+        t = AP.offer_template(s)
+        assert t["subject"] and t["body"] and AP.template_ready(s) is True
+
+
+def test_orchestrate_builds_draft_then_launches_when_gated_open():
+    with session_scope() as s:
+        _co(s, "اوركا", f"ork1@{DOM}")
+        _co(s, "اوركب", f"ork2@{DOM}")
+        s.flush()
+        AP.grant_published_bases(s, 5000)
+        AP.set_offer_template(s, "عرض سيارة آب لـ {الشركة}", "مرحبًا فريق {الشركة}، لدينا عرض مميّز.", 0, by="t")
+        AP.set_settings(s, {"daily_target": 5}, by="t")
+        # المحرّك موقوف + سقف صفر ⇒ تُبنى مسودّة ولا تُطلق
+        MK.set_settings(s, {"master_on": False, "email_daily_cap": 0}, by="t")
+        o = AP.orchestrate(s)
+        camp = AP.todays_auto_campaign(s)
+        assert camp is not None
+        _camp_ids.append(camp.id)
+        assert o["attached"] >= 2 and camp.status == "draft"
+        assert o["launched"] is False and o["blocker"]
+        # رفع المحرّك والسقف ⇒ تُطلق فعلًا
+        MK.set_settings(s, {"master_on": True, "email_daily_cap": 50}, by="t")
+        o2 = AP.orchestrate(s)
+        assert o2["launched"] is True
+        assert AP.todays_auto_campaign(s).status == "sending"
+        MK.set_settings(s, {"master_on": False, "email_daily_cap": 0}, by="t")
+
+
+def test_auto_candidates_exclude_prior_offered():
+    from mandoob.timeutil import now_utc
+    with session_scope() as s:
+        c = _co(s, "سبقعرضه", f"prior@{DOM}")
+        s.flush()
+        AP.grant_published_bases(s, 5000)
+        ids_before = set(AP._auto_candidate_ids(s, 5000))
+        assert c.id in ids_before
+        c.offer_sent_at = now_utc()
+        s.flush()
+        ids_after = set(AP._auto_candidate_ids(s, 5000))
+        assert c.id not in ids_after        # لا يُستهدف من سبق إرسال عرض له
+
+
+def test_subscribe_new_creates_eligible_record():
+    from mandoob import campaigns as CM
+    with session_scope() as s:
+        ok, _msg = AP.subscribe(s, "newbiz@subco.example", "شركة مشتركة", "تأجير سيارات", "الرياض")
+        assert ok
+        c = s.scalar(select(Company).join(Contact, Contact.company_id == Company.id)
+                     .where(Contact.value == "newbiz@subco.example"))
+        assert c is not None
+        _cids.append(c.id)
+        okc, _why, email = CM.eligibility(s, c)
+        assert okc is True and email == "newbiz@subco.example"
+
+
+def test_subscribe_existing_flips_consent_and_lifts_suppression():
+    from mandoob import campaigns as CM
+    with session_scope() as s:
+        c = s.scalar(select(Company).where(Company.name == f"{TAG}-جيم"))
+        s.add(Consent(company_id=c.id, channel="email", basis="explicit", granted=False, evidence="سحب"))
+        s.add(Suppression(kind="email", value=f"c@{DOM}", channel="email", reason="t", company_id=c.id))
+        s.flush()
+        ok, _ = AP.subscribe(s, f"c@{DOM}", "جيم")
+        assert ok
+        okc, _why, _e = CM.eligibility(s, c)
+        assert okc is True                  # الموافقة أصبحت ممنوحة وأُزيل الإيقاف
+
+
+def test_subscribe_route_public():
+    with TestClient(app) as cl:
+        assert cl.get("/subscribe").status_code == 200
+        r = cl.post("/subscribe", data={"email": "routed@rt.example", "company_name": "راوت"},
+                    follow_redirects=False)
+        assert r.status_code == 200 and "تم" in r.text
+    with session_scope() as s:
+        c = s.scalar(select(Company).join(Contact, Contact.company_id == Company.id)
+                     .where(Contact.value == "routed@rt.example"))
+        assert c is not None
+        _cids.append(c.id)

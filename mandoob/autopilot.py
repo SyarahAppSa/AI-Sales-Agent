@@ -15,7 +15,18 @@ from .models import (Activity, Company, Consent, Contact, InboundLead, Marketing
 from .timeutil import now_utc, riyadh_day_bounds_utc, riyadh_today
 
 # مفاتيح إعدادات التشغيل الذاتي (تُحفظ ضمن إعدادات مركز التسويق — JSON، بلا ترحيل)
-AP_DEFAULTS = {"auto_mode": False, "daily_target": 0, "grant_published_basis": True}
+AP_DEFAULTS = {
+    "auto_mode": False,            # التشغيل الذاتي — مُطفأ حتى اعتماد المالك
+    "daily_target": 0,             # هدف يومي لعدد العملاء الجدد المستهدفين (0 = لا تنسيق ذاتي)
+    "grant_published_basis": True, # فتح أهلية البريد التجاري المنشور تلقائيًا
+    # قالب العرض الذاتي (رسالة Syarah) — يُستعمل لبناء الحملة اليومية
+    "auto_subject": "",
+    "auto_body": "",
+    "auto_image_attachment_id": 0,
+    "auto_batch_cap": 1000,        # حدّ ما يُضاف للحملة اليومية في كل دورة (أمان)
+}
+# المفاتيح التي يملك الوكيل المشرف حفظها (إضافةً إلى مفاتيح مركز التسويق)
+_AP_KEYS = set(AP_DEFAULTS)
 
 
 def settings(s) -> dict:
@@ -24,11 +35,124 @@ def settings(s) -> dict:
 
 
 def set_settings(s, patch: dict, by: str = "") -> dict:
-    clean = {}
-    for k, v in patch.items():
-        if k in AP_DEFAULTS or k in MK.DEFAULT_SETTINGS:
-            clean[k] = v
-    return MK.set_settings(s, clean, by)
+    clean = {k: v for k, v in patch.items() if k in AP_DEFAULTS or k in MK.DEFAULT_SETTINGS}
+    return MK.set_settings(s, clean, by, allow=_AP_KEYS)
+
+
+def offer_template(s) -> dict:
+    st = settings(s)
+    return {"subject": st.get("auto_subject") or "", "body": st.get("auto_body") or "",
+            "image_attachment_id": int(st.get("auto_image_attachment_id") or 0)}
+
+
+def set_offer_template(s, subject: str, body: str, image_attachment_id: int = 0, by: str = "") -> dict:
+    return set_settings(s, {"auto_subject": (subject or "")[:300], "auto_body": body or "",
+                            "auto_image_attachment_id": int(image_attachment_id or 0)}, by)
+
+
+def template_ready(s) -> bool:
+    t = offer_template(s)
+    return bool(t["subject"].strip() and (t["body"].strip() or t["image_attachment_id"]))
+
+
+# ---------------------------------------------------------------- التنسيق الذاتي للحملة اليومية
+
+def _system_user(s):
+    """مستخدم النظام لنسب الحملة الذاتية (أول مدير، وإلا أول مستخدم)."""
+    from .models import User
+    from .permissions import ADMIN_ROLES
+    u = s.scalar(select(User).where(User.role.in_(ADMIN_ROLES)).order_by(User.id)) \
+        or s.scalar(select(User).order_by(User.id))
+    return u
+
+
+def _auto_name(day=None) -> str:
+    return f"حملة Syarah الذاتية — {day or riyadh_today()}"
+
+
+def todays_auto_campaign(s):
+    """حملة اليوم الذاتية إن وُجدت (بالاسم المميّز لليوم)."""
+    return s.scalar(select(MarketingCampaign).where(MarketingCampaign.name == _auto_name())
+                    .order_by(MarketingCampaign.id.desc()))
+
+
+def _apply_template(s, camp) -> None:
+    """ينسخ قالب العرض الحالي إلى الحملة (عنوان/نص/صورة)، ويعلّمها كعرض."""
+    t = offer_template(s)
+    camp.subject = (t["subject"] or camp.subject or "")[:300]
+    camp.body = t["body"] or camp.body or ""
+    camp.mark_as_offer = True
+    if t["image_attachment_id"]:
+        camp.image_attachment_id = t["image_attachment_id"]
+        if camp.image_mode in (None, "none"):
+            camp.image_mode = "inline"
+
+
+def ensure_auto_campaign(s):
+    """يعيد حملة اليوم الذاتية، منشئًا مسودّة جديدة من القالب عند الحاجة."""
+    from . import campaigns as CP
+    camp = todays_auto_campaign(s)
+    if camp is None:
+        user = _system_user(s)
+        if user is None:
+            return None
+        t = offer_template(s)
+        camp = CP.create_campaign(s, user, _auto_name(), [], subject=t["subject"], body=t["body"])
+        bs = dict(camp.build_summary or {})
+        bs["auto"] = True
+        bs["day"] = str(riyadh_today())
+        camp.build_summary = bs
+        _apply_template(s, camp)
+        s.flush()
+    elif camp.status == "draft":
+        _apply_template(s, camp)  # يبقى القالب محدّثًا ما دامت مسودّة
+    return camp
+
+
+def _auto_candidate_ids(s, need: int) -> list[int]:
+    """معرّفات أفضل الشركات الجديدة المؤهّلة (بريد موثّق + موافقة ممنوحة + بلا عرض سابق)،
+    مرتّبة بالأولوية — رافعة «أكبر عدد عملاء جدد»."""
+    granted = select(Consent.company_id).where(Consent.channel == "email", Consent.granted.is_(True))
+    denied = select(Consent.company_id).where(Consent.channel == "email", Consent.granted.is_(False))
+    with_email = select(Contact.company_id).where(Contact.kind == "email", Contact.verified.is_(True))
+    q = (select(Company.id).where(
+            Company.is_test.is_(False), Company.is_existing_customer.is_(False),
+            Company.do_not_contact.is_(False), Company.stage != "do_not_contact",
+            Company.offer_sent_at.is_(None),
+            Company.id.in_(with_email), Company.id.in_(granted), Company.id.notin_(denied))
+         .order_by(Company.priority.desc(), Company.id).limit(max(0, need)))
+    return [r for r in s.scalars(q)]
+
+
+def orchestrate(s, by: str = "الوكيل المشرف") -> dict:
+    """يبني حملة اليوم الذاتية حتى الهدف اليومي ويطلقها عبر المحرّك المُشرَف (بكل بوّابات الأمان).
+    لا يُرسل بنفسه: الإرسال الفعلي يتولّاه عامل الحملات ضمن السقف اليومي، ولا يبدأ إلا إذا رفع
+    المالك المحرّك والسقف. آمن للتكرار."""
+    from . import campaigns as CP
+    out = {"attached": 0, "launched": False, "blocker": "", "total": 0}
+    st = settings(s)
+    target = int(st.get("daily_target") or 0)
+    if target <= 0 or not template_ready(s):
+        out["blocker"] = "لا هدف يومي أو قالب العرض غير جاهز"
+        return out
+    camp = ensure_auto_campaign(s)
+    if camp is None:
+        out["blocker"] = "لا مستخدم نظام"
+        return out
+    out["total"] = camp.total
+    if camp.status == "draft":
+        need = min(int(st.get("auto_batch_cap") or 1000), max(0, target - camp.total))
+        if need > 0:
+            ids = _auto_candidate_ids(s, need)
+            if ids:
+                out["attached"] = CP.attach_recipients(s, camp, ids)
+                out["total"] = camp.total
+        # محاولة الإطلاق — تمرّ فقط إن رفع المالك المحرّك والسقف ووُجد مستلمون
+        ok, msg = CP.launch(s, camp, _system_user(s))
+        out["launched"], out["blocker"] = ok, ("" if ok else msg)
+    else:
+        out["launched"] = camp.status == "sending"
+    return out
 
 
 def stop_engine(s, by: str = "") -> None:
@@ -74,6 +198,70 @@ def eligible_count(s) -> int:
         Company.do_not_contact.is_(False), Company.stage != "do_not_contact",
         Company.id.in_(select(Contact.company_id).where(Contact.kind == "email", Contact.verified.is_(True))),
         Company.id.in_(granted), Company.id.notin_(denied))) or 0
+
+
+# ---------------------------------------------------------------- نموذج الاشتراك العام (موافقة صريحة)
+
+_EMAIL_RE = __import__("re").compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def subscribe(s, email: str, company_name: str = "", activity: str = "", city: str = "",
+              source_url: str = "") -> tuple[bool, str]:
+    """يسجّل موافقة صريحة من نموذج الموقع. إن كان البريد معروفًا رفع أساسه إلى «صريح» ممنوح
+    ورفع أي إيقاف سابق؛ وإلا أنشأ سجلًّا جديدًا يدخل مجمّع المؤهّلين — رافعة اكتساب واردة."""
+    from .companies import log_activity
+    from .normalize import normalize_name
+    from .models import Activity
+    email = (email or "").strip().lower()
+    if not _EMAIL_RE.match(email):
+        return False, "البريد الإلكتروني غير صحيح."
+    name = (company_name or "").strip() or email.split("@")[0]
+    existing = s.scalar(select(Contact).where(Contact.kind == "email", Contact.value == email))
+    if existing is not None:
+        c = s.get(Company, existing.company_id)
+        if c is None:
+            return False, "تعذّر العثور على المنشأة."
+        existing.verified = True
+        # رفع أي إيقاف بريد سابق (طلب عودة الاشتراك)
+        for sup in s.scalars(select(Suppression).where(Suppression.kind == "email", Suppression.value == email)):
+            s.delete(sup)
+        c.do_not_contact = False
+        _grant_explicit(s, c.id, email)
+        log_activity(s, c.id, "subscribe", "اشتراك عبر نموذج الموقع", f"موافقة صريحة: {email}")
+        s.flush()
+        return True, "تم تسجيل اشتراكك. شكرًا لك."
+    # سجلّ جديد من اشتراك وارد
+    c = Company(name=name[:300], name_norm=normalize_name(name)[:300], activity=(activity or "")[:120],
+                city=(city or "")[:80], data_status="complete", stage="new", is_test=False,
+                lead_source="website_subscribe", fit_reason="اشتراك وارد عبر نموذج الموقع")
+    s.add(c)
+    s.flush()
+    src = source_url or f"{_public_base()}/subscribe"
+    c.contacts.append(Contact(kind="email", value=email, raw_value=email, source_url=src,
+                              source_type="website_subscribe", verified=True, preferred=True, label="اشتراك"))
+    s.add(Activity(company_id=c.id, kind="subscribe", title="اشتراك وارد عبر نموذج الموقع",
+                   details=f"موافقة صريحة: {email}"))
+    s.flush()
+    _grant_explicit(s, c.id, email)
+    s.flush()
+    return True, "تم تسجيل اشتراكك. شكرًا لك."
+
+
+def _grant_explicit(s, company_id: int, email: str) -> None:
+    """يضبط موافقة البريد على «صريحة وممنوحة»: يحدّث سجلًّا قائمًا أو ينشئ جديدًا."""
+    row = s.scalar(select(Consent).where(Consent.company_id == company_id, Consent.channel == "email")
+                   .order_by(Consent.id.desc()))
+    if row is not None:
+        row.basis, row.granted = "explicit", True
+        row.evidence = f"موافقة صريحة عبر نموذج الموقع: {email}"
+    else:
+        s.add(Consent(company_id=company_id, channel="email", basis="explicit", granted=True,
+                      evidence=f"موافقة صريحة عبر نموذج الموقع: {email}"))
+
+
+def _public_base() -> str:
+    from .config import settings as _cfg
+    return _cfg.public_base_url.rstrip("/")
 
 
 # ---------------------------------------------------------------- قمع النتائج (تقرير الوكيل المشرف)
@@ -148,11 +336,13 @@ def _ai_cost_today(s) -> float:
 def tick() -> dict:
     """دورة الوكيل المشرف: تفتح الأهلية باستمرار عند التفعيل. الإرسال الذاتي يأتي عبر محرّك الحملات.
     لا تفعل شيئًا إذا كان التشغيل الذاتي مُطفأً."""
-    out = {"granted": 0}
+    out = {"granted": 0, "attached": 0, "launched": False}
     with session_scope() as s:
         st = settings(s)
         if not st.get("auto_mode"):
             return out
         if st.get("grant_published_basis", True):
             out["granted"] = grant_published_bases(s, 300)
+        o = orchestrate(s)
+        out["attached"], out["launched"] = o["attached"], o["launched"]
     return out

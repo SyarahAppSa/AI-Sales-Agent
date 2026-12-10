@@ -35,11 +35,14 @@ def settings(s) -> dict:
     return {**DEFAULT_SETTINGS, **((row.value or {}) if row else {})}
 
 
-def set_settings(s, patch: dict, by: str = "") -> dict:
+def set_settings(s, patch: dict, by: str = "", allow: set | None = None) -> dict:
+    """يحفظ الإعدادات. يقبل مفاتيح DEFAULT_SETTINGS، وأي مفاتيح إضافية في `allow`
+    (يستعملها الوكيل المشرف لحفظ auto_mode/daily_target وقالب العرض)."""
     row = s.get(Setting, SETTINGS_KEY)
     cur = {**DEFAULT_SETTINGS, **((row.value or {}) if row else {})}
+    allowed = set(DEFAULT_SETTINGS) | (allow or set())
     for k, v in patch.items():
-        if k in DEFAULT_SETTINGS:
+        if k in allowed:
             cur[k] = v
     cur["at"], cur["by"] = now_utc().isoformat(), by
     if row is None:

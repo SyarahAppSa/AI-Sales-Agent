@@ -39,7 +39,28 @@
 {% else %}<p class="muted small" style="margin:0">لا بيانات بعد.</p>{% endif %}</div>
 </div>
 
+{% if auto_camp %}
+<div class="card"><div class="head2"><h2>حملة اليوم الذاتية</h2>
+<span class="pill {{ 'ok' if auto_camp.status=='sending' else ('warn' if auto_camp.status=='draft' else '') }}">{{ auto_camp.status }}</span></div>
+<p class="small" style="margin:0 0 8px">«{{ auto_camp.name }}» — المستلمون المؤهّلون المجهّزون: <b>{{ "{:,}".format(auto_camp.total) }}</b></p>
+<a class="btn xs" href="/marketing/campaign/{{ auto_camp.id }}">فتح الحملة ومعاينتها ←</a></div>
+{% endif %}
+
 {% if can_settings %}
+<div class="card"><div class="head2"><h2>قالب العرض الذاتي (رسالة Syarah)</h2>
+<span class="pill {{ 'ok' if tmpl_ready else 'warn' }}">{{ 'جاهز' if tmpl_ready else 'غير مكتمل' }}</span></div>
+<p class="small muted" style="margin:0 0 10px">هذا العرض يُستخدم لبناء الحملة اليومية الذاتية. استخدم <code>{الشركة}</code> لإدراج اسم المنشأة. الصورة اختيارية وتظهر داخل الرسالة.</p>
+<form method="post" action="/marketing/supervisor/template" enctype="multipart/form-data">
+<div class="field"><label>عنوان الرسالة *</label><input name="subject" value="{{ tmpl.subject }}" placeholder="عرض خاص من سيارة آب لـ {الشركة}" style="width:100%"></div>
+<div class="field"><label>نص الرسالة</label><textarea name="body" rows="6" style="width:100%" placeholder="مرحبًا فريق {الشركة}…">{{ tmpl.body }}</textarea></div>
+<div class="field"><label>صورة العرض (اختياري، حتى ٣ ميجابايت)</label><input type="file" name="image" accept="image/*"></div>
+{% if tmpl.image_attachment_id %}
+<div class="field"><img src="/campaign-image/{{ tmpl.image_attachment_id }}" alt="" style="max-width:260px;border-radius:10px;border:1px solid var(--line)"><br>
+<label class="small"><input type="checkbox" name="clear_image"> إزالة الصورة الحالية</label></div>
+{% endif %}
+<button class="btn">حفظ القالب</button>
+</form></div>
+
 <div class="card"><div class="head2"><h2>تشغيل الوكيل المشرف</h2></div>
 <form method="post" action="/marketing/supervisor/settings">
 <div class="field"><div class="chips">

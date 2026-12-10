@@ -815,7 +815,10 @@ async def marketing_settings(request: Request, user: User = Depends(require_mark
 def marketing_supervisor(request: Request, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
     from .. import autopilot as AP
     from ..permissions import can as _can
+    camp = AP.todays_auto_campaign(s)
     return render(request, "supervisor.html", user, s, m=AP.metrics(s), ap=AP.settings(s),
+                  tmpl=AP.offer_template(s), tmpl_ready=AP.template_ready(s),
+                  auto_camp=camp, eligible=AP.eligible_count(s),
                   can_settings=_can(user, "manage_marketing_settings"),
                   can_launch=_can(user, "launch_marketing_sends"))
 
@@ -853,6 +856,41 @@ async def marketing_engine_stop(request: Request, user: User = Depends(require_m
     from ..auth import audit
     audit(s, user, "autopilot_stop", user)
     flash(request, "أُوقف المحرك: التشغيل الذاتي والمحرّك الرئيسي مُطفآن والحملات الجارية مُوقَفة مؤقتًا.", "warn")
+    return back("/marketing/supervisor")
+
+
+@app.post("/marketing/supervisor/template")
+async def marketing_supervisor_template(request: Request, user: User = Depends(require_marketing),
+                                        s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_settings")
+    from .. import autopilot as AP
+    from ..models import Attachment
+    form = await request.form()
+    subject = (form.get("subject") or "").strip()
+    body = form.get("body") or ""
+    cur = AP.offer_template(s)
+    image_id = cur["image_attachment_id"]
+    up = form.get("image")
+    if up is not None and getattr(up, "filename", ""):
+        data = await up.read()
+        if len(data) > 3 * 1024 * 1024:
+            flash(request, "حجم الصورة يتجاوز ٣ ميجابايت.", "warn")
+            return back("/marketing/supervisor")
+        name = (up.filename or "offer")[:200]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        mime = up.content_type or {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                                   "gif": "image/gif", "webp": "image/webp"}.get(ext, "application/octet-stream")
+        att = Attachment(title=name, filename=name, data=data, size_bytes=len(data),
+                         sha256=hashlib.sha256(data).hexdigest(), mime_type=mime)
+        s.add(att)
+        s.flush()
+        image_id = att.id
+    if form.get("clear_image") == "on":
+        image_id = 0
+    AP.set_offer_template(s, subject, body, image_id, by=user.name)
+    from ..auth import audit
+    audit(s, user, "autopilot_template", user)
+    flash(request, "حُفظ قالب العرض الذاتي.")
     return back("/marketing/supervisor")
 
 
@@ -1084,12 +1122,57 @@ def public_unsubscribe(token: str, request: Request, s=Depends(get_db, scope="fu
 @app.get("/campaign-image/{aid}")
 def campaign_image(aid: int, s=Depends(get_db, scope="function")):
     from ..models import Attachment, MarketingCampaign
+    from .. import autopilot as AP
     used = s.scalar(select(MarketingCampaign.id).where(MarketingCampaign.image_attachment_id == aid))
-    if not used:
+    if not used and AP.offer_template(s).get("image_attachment_id") != aid:
         raise HTTPException(404)
     att = s.get(Attachment, aid) or _404()
     return Response(att.read_bytes(), media_type=att.mime_type or "application/octet-stream",
                     headers={"Cache-Control": "public, max-age=86400"})
+
+
+def _public_page(title: str, inner: str) -> HTMLResponse:
+    return HTMLResponse(
+        "<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        f"<title>{title}</title>"
+        "<style>body{font-family:Tahoma,Arial,sans-serif;background:#f6f7f9;color:#1f2937;padding:48px 16px}"
+        ".card{max-width:480px;margin:0 auto;background:#fff;border-radius:14px;padding:30px;box-shadow:0 2px 14px rgba(0,0,0,.06)}"
+        "h1{font-size:20px;margin:0 0 8px}p{line-height:1.8;color:#374151}"
+        "label{display:block;margin:12px 0 4px;font-size:14px;font-weight:600}"
+        "input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d1d5db;border-radius:9px;font-size:15px}"
+        "button{margin-top:18px;width:100%;padding:12px;border:0;border-radius:9px;background:#0ea5e9;color:#fff;font-size:16px;font-weight:700;cursor:pointer}"
+        ".muted{font-size:12px;color:#6b7280;margin-top:14px}</style></head>"
+        f"<body><div class='card'><h1>سيارة آب</h1>{inner}</div></body></html>")
+
+
+@app.get("/subscribe", response_class=HTMLResponse)
+def public_subscribe_form(request: Request):
+    inner = (
+        "<p>اشترك لتصلك عروض وخدمات سيارة آب لقطاع الأعمال. يمكنك إلغاء الاشتراك في أي وقت.</p>"
+        "<form method='post' action='/subscribe'>"
+        "<label>البريد الإلكتروني للعمل *</label><input name='email' type='email' required placeholder='name@company.com'>"
+        "<label>اسم المنشأة</label><input name='company_name' placeholder='اسم شركتك'>"
+        "<label>النشاط</label><input name='activity' placeholder='مثال: تأجير سيارات'>"
+        "<label>المدينة</label><input name='city' placeholder='مثال: الرياض'>"
+        "<button type='submit'>اشتراك</button>"
+        "<p class='muted'>بالاشتراك فأنت توافق على تلقّي رسائل تسويقية من سيارة آب على هذا البريد.</p>"
+        "</form>")
+    return _public_page("الاشتراك في عروض سيارة آب", inner)
+
+
+@app.post("/subscribe", response_class=HTMLResponse)
+async def public_subscribe(request: Request, s=Depends(get_db, scope="function")):
+    from .. import autopilot as AP
+    form = await request.form()
+    ok, msg = AP.subscribe(s, str(form.get("email") or ""), str(form.get("company_name") or ""),
+                           str(form.get("activity") or ""), str(form.get("city") or ""),
+                           source_url=str(request.url))
+    if not ok:
+        inner = (f"<p style='color:#b91c1c'>{msg}</p>"
+                 "<p><a href='/subscribe'>العودة للنموذج</a></p>")
+        return _public_page("الاشتراك في عروض سيارة آب", inner)
+    return _public_page("تم الاشتراك", f"<p>{msg}</p>")
 
 
 @app.get("/healthz")
