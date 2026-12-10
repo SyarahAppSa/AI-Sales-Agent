@@ -69,6 +69,8 @@ class Settings:
     smtp_port: str = field(default_factory=lambda: _env("SMTP_PORT", "465"))
     smtp_user: str = field(default_factory=lambda: _env("SMTP_USER"))
     smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD"))
+    # Resend (مزوّد إرسال البريد عبر HTTP API) — المفتاح سرّ يُحفظ في Render فقط، لا في الكود
+    resend_api_key: str = field(default_factory=lambda: _env("RESEND_API_KEY"))
 
     # المكالمات الصوتية
     elevenlabs_api_key: str = field(default_factory=lambda: _env("ELEVENLABS_API_KEY"))

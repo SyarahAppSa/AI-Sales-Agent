@@ -9,6 +9,28 @@
 </div>
 {% endif %}
 
+{% if can_manage %}
+<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+  <div><b>الحملات البريدية</b><div class="small muted">اختر حتى ١٠٠٠ شركة، اكتب الرسالة أو أرفق صورة العرض، ثم أرسل من بريد الشركة المعتمد.</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/marketing/companies">📧 الشركات التي لديها بريد</a>
+    <a class="btn ghost" href="/marketing/companies">+ إرسال حملة بريدية</a>
+  </div>
+</div>
+
+{% if campaigns %}
+<div class="card"><div class="head2"><h2>حملاتي البريدية</h2><span class="small muted">{{ campaigns|length }} حملة</span></div>
+<div class="tablewrap"><table><tr><th>الحملة</th><th>الحالة</th><th>المستلمون</th><th>أُرسلت</th><th>تعذّر</th><th>أنشأها</th><th>التاريخ</th></tr>
+{% set badge = {'draft':('warn','مسودّة'),'sending':('ok','قيد الإرسال'),'paused':('','متوقفة'),'done':('ok','منتهية'),'canceled':('err','ملغاة')} %}
+{% for c in campaigns %}{% set cc = campaign_counts(c.id) %}<tr>
+<td><a href="/marketing/campaign/{{ c.id }}"><b>{{ c.name }}</b></a>{% if c.mark_as_offer %} <span class="pill sm">عرض</span>{% endif %}</td>
+<td><span class="pill {{ badge.get(c.status,('','?'))[0] }} sm">{{ badge.get(c.status,('','?'))[1] }}</span></td>
+<td>{{ "{:,}".format(cc.total) }}</td><td class="ok">{{ "{:,}".format(cc.sent + cc.delivered) }}</td>
+<td class="{{ 'err' if cc.failed }}">{{ cc.failed }}</td><td class="small" translate="no">{{ c.created_by_name }}</td>
+<td class="small">{{ fmt(c.created_at) }}</td></tr>{% endfor %}</table></div></div>
+{% endif %}
+{% endif %}
+
 <div class="mon-grid sec-tiles">
   <div class="mon-tile"><div class="mt">إجمالي الشركات</div><div class="mv">{{ "{:,}".format(ov.total) }}</div><div class="mh">غير التجريبية</div></div>
   <div class="mon-tile"><div class="mt">عملاء حاليون</div><div class="mv">{{ "{:,}".format(ov.existing) }}</div><div class="mh">خارج حملات الاكتساب</div></div>

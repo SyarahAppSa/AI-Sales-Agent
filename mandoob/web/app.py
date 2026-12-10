@@ -771,6 +771,7 @@ def require_marketing(user: User = Depends(current_user)) -> User:
 @app.get("/marketing", response_class=HTMLResponse)
 def marketing_page(request: Request, seg: str = "", page: int = 1,
                    user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
     from .. import marketing as MK
     from ..permissions import can as _can
     rows, total = MK.intelligence(s, seg, page=max(1, page), per=50)
@@ -778,6 +779,9 @@ def marketing_page(request: Request, seg: str = "", page: int = 1,
     return render(request, "marketing.html", user, s, ov=MK.overview(s), segcounts=MK.segment_counts(s),
                   SEGMENTS=MK.SEGMENTS, SEGMENT_ORDER=MK.SEGMENT_ORDER, rows=rows, total=total,
                   seg=seg, page=max(1, page), pages=pages, settings=MK.settings(s),
+                  campaigns=CM.list_campaigns(s, 30), campaign_counts=lambda c: CM.counts(s, c),
+                  with_email_total=CM.with_email_total(s),
+                  can_manage=_can(user, "manage_marketing_campaigns"),
                   can_settings=_can(user, "manage_marketing_settings"))
 
 
@@ -805,6 +809,213 @@ async def marketing_settings(request: Request, user: User = Depends(require_mark
           ai_cap=patch["ai_daily_cap_usd"])
     flash(request, "حُفظت إعدادات مركز التسويق.")
     return back("/marketing#settings")
+
+
+def _mk_need(user: User, perm: str) -> None:
+    from ..permissions import can as _can
+    if not _can(user, perm):
+        raise HTTPException(403, "لا تملك هذه الصلاحية في مركز التسويق")
+
+
+def _mk_filters(q: str, activity: str, city: str, seg: str, no_prior: str) -> dict:
+    return {"q": q.strip(), "activity": activity.strip(), "city": city.strip(), "seg": seg.strip(),
+            "no_prior_offer": no_prior in ("on", "1", "true")}
+
+
+@app.get("/marketing/companies", response_class=HTMLResponse)
+def marketing_companies(request: Request, q: str = "", activity: str = "", city: str = "", seg: str = "",
+                        no_prior: str = "", page: int = 1, user: User = Depends(require_marketing),
+                        s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    f = _mk_filters(q, activity, city, seg, no_prior)
+    rows, total, stat = CM.browse(s, q=f["q"], activity=f["activity"], city=f["city"], seg=f["seg"],
+                                  no_prior_offer=f["no_prior_offer"], page=max(1, page), per=50)
+    pages = max(1, (total + 49) // 50)
+    from ..permissions import can as _can
+    return render(request, "marketing_companies.html", user, s, rows=rows, total=total, stat=stat,
+                  with_email_total=CM.with_email_total(s), SEGMENTS=MK_SEGMENTS(), seg=seg, q=q,
+                  activity=activity, city=city, no_prior=("on" if f["no_prior_offer"] else ""),
+                  page=max(1, page), pages=pages, max_recipients=CM.MAX_RECIPIENTS,
+                  can_manage=_can(user, "manage_marketing_campaigns"))
+
+
+def MK_SEGMENTS():
+    from .. import marketing as MK
+    return MK.SEGMENTS
+
+
+@app.post("/marketing/campaign/new")
+async def marketing_campaign_new(request: Request, user: User = Depends(require_marketing),
+                                 s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_campaigns")
+    from .. import campaigns as CM
+    form = await request.form()
+    name = (form.get("name") or "حملة بريدية").strip()
+    select_all = form.get("select_all") in ("on", "1", "true")
+    picks = [int(x) for x in form.getlist("pick") if str(x).isdigit()]
+    f = _mk_filters(form.get("q", ""), form.get("activity", ""), form.get("city", ""),
+                    form.get("seg", ""), form.get("no_prior", ""))
+    ids = CM.resolve_ids(s, ids=picks, select_all=select_all, filters=f, limit=CM.MAX_RECIPIENTS)
+    if not ids:
+        flash(request, "لم تُحدَّد أي شركة مؤهّلة.", "warn")
+        return back("/marketing/companies")
+    camp = CM.create_campaign(s, user, name, ids)
+    from ..auth import audit
+    audit(s, user, "marketing_campaign_new", user, campaign=camp.id, selected=len(ids), eligible=camp.total)
+    return back(f"/marketing/campaign/{camp.id}")
+
+
+@app.get("/marketing/campaign/{cid}", response_class=HTMLResponse)
+def marketing_campaign_page(cid: int, request: Request, rpage: int = 1, rstatus: str = "",
+                            user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    from ..models import MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    from ..permissions import can as _can
+    recs, rtotal = CM.recipients(s, cid, status=rstatus, page=max(1, rpage), per=100)
+    rpages = max(1, (rtotal + 99) // 100)
+    return render(request, "campaign_compose.html", user, s, camp=camp, counts=CM.counts(s, cid),
+                  summary=camp.build_summary or {}, recs=recs, rtotal=rtotal, rstatus=rstatus,
+                  rpage=max(1, rpage), rpages=rpages, blockers=CM.launch_blockers(s, camp),
+                  can_manage=_can(user, "manage_marketing_campaigns"),
+                  can_launch=_can(user, "launch_marketing_sends"), my_email=user.email)
+
+
+@app.post("/marketing/campaign/{cid}/edit")
+async def marketing_campaign_edit(cid: int, request: Request, user: User = Depends(require_marketing),
+                                  s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_campaigns")
+    from .. import campaigns as CM
+    from ..models import Attachment, MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    if camp.status in ("sending", "done", "canceled"):
+        flash(request, "لا يمكن تعديل حملة بعد إطلاقها.", "warn")
+        return back(f"/marketing/campaign/{cid}")
+    form = await request.form()
+    camp.name = (form.get("name") or camp.name).strip()[:200]
+    camp.subject = (form.get("subject") or "").strip()[:300]
+    camp.body = form.get("body") or ""
+    camp.mark_as_offer = form.get("mark_as_offer") == "on"
+    camp.image_mode = form.get("image_mode") if form.get("image_mode") in ("none", "inline", "attach") else "none"
+    up = form.get("image")
+    if up is not None and getattr(up, "filename", ""):
+        data = await up.read()
+        if len(data) > 3 * 1024 * 1024:
+            flash(request, "حجم الصورة يتجاوز ٣ ميجابايت.", "warn")
+            return back(f"/marketing/campaign/{cid}")
+        name = (up.filename or "image")[:200]
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        mime = up.content_type or {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                                   "gif": "image/gif", "webp": "image/webp"}.get(ext, "application/octet-stream")
+        att = Attachment(title=name, filename=name, data=data, size_bytes=len(data),
+                         sha256=hashlib.sha256(data).hexdigest(), mime_type=mime)
+        s.add(att)
+        s.flush()
+        camp.image_attachment_id = att.id
+        if camp.image_mode == "none":
+            camp.image_mode = "inline"
+    flash(request, "حُفظت الحملة.")
+    return back(f"/marketing/campaign/{cid}")
+
+
+@app.post("/marketing/campaign/{cid}/test")
+async def marketing_campaign_test(cid: int, request: Request, user: User = Depends(require_marketing),
+                                  s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_campaigns")
+    from .. import campaigns as CM
+    from ..models import MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    form = await request.form()
+    to = (form.get("to") or user.email).strip()
+    ok, msg = CM.test_send(s, camp, to)
+    flash(request, msg, "ok" if ok else "warn")
+    return back(f"/marketing/campaign/{cid}")
+
+
+@app.post("/marketing/campaign/{cid}/launch")
+async def marketing_campaign_launch(cid: int, request: Request, user: User = Depends(require_marketing),
+                                    s=Depends(get_db, scope="function")):
+    _mk_need(user, "launch_marketing_sends")
+    from .. import campaigns as CM
+    from ..models import MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    ok, msg = CM.launch(s, camp, user)
+    if ok:
+        from ..auth import audit
+        audit(s, user, "marketing_campaign_launch", user, campaign=camp.id, total=camp.total)
+    flash(request, msg, "ok" if ok else "warn")
+    return back(f"/marketing/campaign/{cid}")
+
+
+@app.post("/marketing/campaign/{cid}/pause")
+async def marketing_campaign_pause(cid: int, request: Request, user: User = Depends(require_marketing),
+                                   s=Depends(get_db, scope="function")):
+    _mk_need(user, "launch_marketing_sends")
+    from .. import campaigns as CM
+    from ..models import MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    if camp.status == "sending":
+        CM.set_status(s, camp, "paused")
+        flash(request, "أُوقفت الحملة مؤقتًا.")
+    elif camp.status == "paused":
+        ok, msg = CM.launch(s, camp, user)
+        flash(request, msg, "ok" if ok else "warn")
+    return back(f"/marketing/campaign/{cid}")
+
+
+@app.get("/marketing/campaign/{cid}/preview", response_class=HTMLResponse)
+def marketing_campaign_preview(cid: int, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    from ..models import MailAccount, MarketingCampaign, MarketingSend
+    camp = s.get(MarketingCampaign, cid) or _404()
+    acct = (s.get(MailAccount, camp.mail_account_id) if camp.mail_account_id else None)
+    from ..outreach import active_account
+    acct = acct or active_account(s) or MailAccount(sender_address="sales@sayaraup.test", sender_name="سيارة آب")
+    fake = MarketingSend(campaign_id=camp.id, company_id=0, company_name="شركة العميل", email="preview@example.com")
+    _subject, _text, html_body = CM.render_message(camp, fake, acct)
+    return HTMLResponse(html_body)
+
+
+@app.get("/marketing/campaign/{cid}/feed.json")
+def marketing_campaign_feed(cid: int, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    from ..models import MarketingCampaign
+    camp = s.get(MarketingCampaign, cid) or _404()
+    return {"status": camp.status, "counts": CM.counts(s, cid)}
+
+
+# ---- عام (بلا تسجيل دخول): إلغاء الاشتراك + صورة الحملة في البريد ----
+
+@app.get("/u/{token}", response_class=HTMLResponse)
+def public_unsubscribe(token: str, request: Request, s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    from ..inbox import apply_opt_out
+    parsed = CM.verify_unsub(token)
+    msg = "تعذّر التحقق من الرابط." if not parsed else ""
+    if parsed:
+        _cid, company_id, email = parsed
+        c = s.get(Company, company_id)
+        if c is not None:
+            apply_opt_out(s, c, source="unsubscribe_link", detail=f"إلغاء اشتراك عبر الرابط ({email})", channel="email")
+        msg = "تم إلغاء اشتراكك في الرسائل التسويقية. لن تصلك رسائل تسويقية بعد الآن."
+    html_ = ("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+             "<meta name='viewport' content='width=device-width,initial-scale=1'><title>إلغاء الاشتراك</title>"
+             "<style>body{font-family:Tahoma,Arial,sans-serif;background:#f6f7f9;color:#1f2937;text-align:center;padding:60px 20px}"
+             ".card{max-width:440px;margin:0 auto;background:#fff;border-radius:14px;padding:32px;box-shadow:0 2px 14px rgba(0,0,0,.06)}"
+             "h1{font-size:20px;margin:0 0 10px}p{line-height:1.8;color:#374151}</style></head>"
+             f"<body><div class='card'><h1>سيارة آب</h1><p>{msg}</p></div></body></html>")
+    return HTMLResponse(html_)
+
+
+@app.get("/campaign-image/{aid}")
+def campaign_image(aid: int, s=Depends(get_db, scope="function")):
+    from ..models import Attachment, MarketingCampaign
+    used = s.scalar(select(MarketingCampaign.id).where(MarketingCampaign.image_attachment_id == aid))
+    if not used:
+        raise HTTPException(404)
+    att = s.get(Attachment, aid) or _404()
+    return Response(att.read_bytes(), media_type=att.mime_type or "application/octet-stream",
+                    headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/healthz")

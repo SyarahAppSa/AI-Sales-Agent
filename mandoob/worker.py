@@ -40,6 +40,8 @@ def configure(scheduler) -> None:
     from . import customer_mail
     scheduler.add_job(customer_mail.tick, "interval", minutes=2, id="customer_mail", max_instances=1, coalesce=True)
     scheduler.add_job(jobs.reminders_tick, "interval", minutes=5, id="reminders", max_instances=1, coalesce=True)
+    from . import campaigns
+    scheduler.add_job(campaigns.tick, "interval", minutes=1, id="campaigns", max_instances=1, coalesce=True)
 
 
 def start_background() -> BackgroundScheduler:

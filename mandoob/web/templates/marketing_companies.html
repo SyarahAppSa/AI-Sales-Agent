@@ -1,0 +1,77 @@
+{% extends "base.html" %}{% block title %}الشركات التي لديها بريد — مركز التسويق الذكي{% endblock %}{% block content %}
+<div class="dash-head"><div><h1>الشركات التي لديها بريد إلكتروني</h1>
+<div class="date">اختر حتى {{ "{:,}".format(max_recipients) }} شركة مؤهّلة ثم أنشئ حملة. الشركات غير المؤهّلة تظهر مع سبب الاستبعاد ويتعذّر تحديدها.</div></div>
+<div><a class="btn ghost" href="/marketing">← مركز التسويق</a></div></div>
+
+<div class="mon-grid sec-tiles">
+  <div class="mon-tile"><div class="mt">شركات لديها بريد</div><div class="mv">{{ "{:,}".format(with_email_total) }}</div><div class="mh">موثّق</div></div>
+  <div class="mon-tile"><div class="mt">في نتائج البحث</div><div class="mv">{{ "{:,}".format(total) }}</div><div class="mh">بعد الفلاتر</div></div>
+  <div class="mon-tile ok"><div class="mt">المحدّدون للحملة</div><div class="mv" id="selcount">0</div><div class="mh">حتى {{ "{:,}".format(max_recipients) }}</div></div>
+</div>
+
+<div class="card"><form method="get" action="/marketing/companies" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+  <div><label>بحث بالاسم أو البريد</label><input name="q" value="{{ q }}" placeholder="اسم الشركة أو النطاق"></div>
+  <div><label>النشاط</label><input name="activity" value="{{ activity }}" placeholder="مثل: نقل"></div>
+  <div><label>المدينة</label><input name="city" value="{{ city }}" placeholder="مثل: الرياض"></div>
+  <div><label>الشريحة</label><select name="seg"><option value="">كل الشرائح</option>{% for k, v in SEGMENTS.items() %}<option value="{{ k }}" {{ 'selected' if seg == k }}>{{ v }}</option>{% endfor %}</select></div>
+  <div class="chips" style="flex:0 0 auto"><label><input type="checkbox" name="no_prior" value="on" {{ 'checked' if no_prior }}> لم يُرسل لها عرض سابقًا</label></div>
+  <button class="btn sm">تصفية</button>{% if q or activity or city or seg or no_prior %}<a class="btn sm ghost" href="/marketing/companies">إلغاء</a>{% endif %}
+</form></div>
+
+{% if can_manage %}
+<form method="post" action="/marketing/campaign/new" id="campform">
+  <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="activity" value="{{ activity }}">
+  <input type="hidden" name="city" value="{{ city }}"><input type="hidden" name="seg" value="{{ seg }}">
+  <input type="hidden" name="no_prior" value="{{ no_prior }}">
+  <div class="card" style="position:sticky;top:64px;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <label style="flex:0 0 auto;font-weight:700"><input type="checkbox" name="select_all" id="selectall" value="on"> تحديد حتى {{ "{:,}".format(max_recipients) }} شركة من كل نتائج البحث</label>
+    <input name="name" placeholder="اسم الحملة (داخلي)" style="flex:1 1 220px" required>
+    <button class="btn" type="submit">إنشاء حملة للمحدّدين ←</button>
+    <span class="small muted" id="selnote">المحدّدون في هذه الصفحة فقط ما لم تختر «تحديد الكل».</span>
+  </div>
+{% endif %}
+<div class="card">
+<div class="tablewrap"><table><tr>
+  {% if can_manage %}<th style="width:34px"><input type="checkbox" id="pageall" title="تحديد هذه الصفحة"></th>{% endif %}
+  <th>الشركة</th><th>البريد الإلكتروني</th><th>النشاط</th><th>المدينة</th><th>الشريحة</th><th>آخر عرض</th><th>الأهلية</th></tr>
+{% for r in rows %}<tr class="{{ 'muted' if not r.eligible }}">
+  {% if can_manage %}<td>{% if r.eligible %}<input type="checkbox" class="pick" name="pick" value="{{ r.id }}" form="campform">{% else %}<input type="checkbox" disabled title="{{ r.reason }}">{% endif %}</td>{% endif %}
+  <td translate="no"><b>{{ r.name }}</b></td>
+  <td class="ltr small" translate="no">{{ r.email }}</td>
+  <td class="small">{{ r.activity or '—' }}</td><td class="small">{{ r.city or '—' }}</td>
+  <td class="small">{{ r.segment_ar }}</td>
+  <td class="small">{{ fmt(r.offer_at) if r.offer_at else '—' }}</td>
+  <td class="small">{% if r.eligible %}<span class="pill ok sm">مؤهّل</span>{% else %}<span class="pill warn sm">{{ r.reason }}</span>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% if pages > 1 %}<div class="row" style="gap:8px;margin-top:10px;align-items:center">
+  {% set qs = 'q=' ~ q ~ '&activity=' ~ activity ~ '&city=' ~ city ~ '&seg=' ~ seg ~ '&no_prior=' ~ no_prior %}
+  {% if page > 1 %}<a class="btn sm ghost" href="/marketing/companies?{{ qs }}&page={{ page - 1 }}">السابق</a>{% endif %}
+  <span class="small muted">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn sm ghost" href="/marketing/companies?{{ qs }}&page={{ page + 1 }}">التالي</a>{% endif %}
+</div>{% endif %}
+</div>
+{% if can_manage %}</form>
+<script>
+(function(){
+  var picks=function(){return Array.prototype.slice.call(document.querySelectorAll('.pick'))};
+  var selall=document.getElementById('selectall'), pageall=document.getElementById('pageall');
+  var cnt=document.getElementById('selcount'), note=document.getElementById('selnote'), MAX={{ max_recipients }}, TOTAL={{ total }};
+  function refresh(){
+    if(selall.checked){ cnt.textContent=Math.min(MAX,TOTAL); note.textContent='سيتم تحديد حتى '+Math.min(MAX,TOTAL)+' شركة مؤهّلة من كل النتائج عبر الصفحات.';
+      picks().forEach(function(c){c.disabled=true}); if(pageall)pageall.disabled=true; return; }
+    if(pageall)pageall.disabled=false; picks().forEach(function(c){c.disabled=false});
+    var n=picks().filter(function(c){return c.checked}).length; cnt.textContent=n;
+    note.textContent = n>MAX ? ('تجاوزت الحد: اختر حتى '+MAX) : 'المحدّدون في هذه الصفحة فقط ما لم تختر «تحديد الكل».';
+  }
+  selall&&selall.addEventListener('change',refresh);
+  pageall&&pageall.addEventListener('change',function(){picks().forEach(function(c){c.checked=pageall.checked});refresh()});
+  picks().forEach(function(c){c.addEventListener('change',refresh)});
+  document.getElementById('campform').addEventListener('submit',function(e){
+    var n=picks().filter(function(c){return c.checked}).length;
+    if(!selall.checked && n===0){e.preventDefault();alert('حدّد شركة واحدة على الأقل، أو اختر «تحديد الكل».')}
+  });
+  refresh();
+})();
+</script>
+{% endif %}
+{% endblock %}

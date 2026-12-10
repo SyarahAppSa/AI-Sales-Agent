@@ -1,0 +1,94 @@
+{% extends "base.html" %}{% block title %}{{ camp.name }} — حملة بريدية{% endblock %}{% block content %}
+{% set badge = {'draft':('warn','مسودّة'),'sending':('ok','قيد الإرسال'),'paused':('','متوقفة مؤقتًا'),'done':('ok','منتهية'),'canceled':('err','ملغاة')} %}
+<div class="dash-head"><div><h1>{{ camp.name }} <span class="pill {{ badge.get(camp.status,('','?'))[0] }}">{{ badge.get(camp.status,('','?'))[1] }}</span></h1>
+<div class="date">حملة بريدية — كل مستلم رسالة مستقلة من بريد الشركة المعتمد، مع رابط إلغاء اشتراك.</div></div>
+<div><a class="btn ghost" href="/marketing/companies">+ حملة أخرى</a> <a class="btn ghost" href="/marketing">مركز التسويق</a></div></div>
+
+<div class="mon-grid sec-tiles" id="live" data-cid="{{ camp.id }}">
+  <div class="mon-tile"><div class="mt">المستلمون</div><div class="mv">{{ "{:,}".format(counts.total) }}</div><div class="mh">مجهّزون</div></div>
+  <div class="mon-tile"><div class="mt">قيد الانتظار</div><div class="mv" id="c-queued">{{ counts.queued + counts.sending }}</div><div class="mh">queued</div></div>
+  <div class="mon-tile ok"><div class="mt">أُرسلت</div><div class="mv" id="c-sent">{{ counts.sent + counts.delivered }}</div><div class="mh">sent</div></div>
+  <div class="mon-tile{{ ' bad' if counts.failed }}"><div class="mt">تعذّر</div><div class="mv" id="c-failed">{{ counts.failed }}</div><div class="mh">failed</div></div>
+  <div class="mon-tile"><div class="mt">مستبعد</div><div class="mv" id="c-skipped">{{ counts.skipped }}</div><div class="mh">skipped</div></div>
+</div>
+
+<div class="card"><div class="head2"><h2>ملخّص الاختيار</h2></div>
+<p class="small">المختار: <b>{{ summary.get('selected', 0) }}</b> · المؤهّل: <b class="ok">{{ summary.get('eligible', 0) }}</b> · المستبعد: <b>{{ summary.get('excluded', 0) }}</b> · مكرّر أُزيل: <b>{{ summary.get('dedup_removed', 0) }}</b></p>
+{% if summary.get('reasons') %}<p class="small muted">أسباب الاستبعاد: {% for why, n in summary['reasons'].items() %}<span class="pill sm">{{ why }}: {{ n }}</span> {% endfor %}</p>{% endif %}</div>
+
+{% if can_manage and camp.status in ('draft','paused') %}
+<div class="card"><div class="head2"><h2>الرسالة</h2></div>
+<form method="post" action="/marketing/campaign/{{ camp.id }}/edit" enctype="multipart/form-data">
+  <div class="field"><label>اسم الحملة (داخلي)</label><input name="name" value="{{ camp.name }}"></div>
+  <div class="field"><label>عنوان البريد (Subject)</label><input name="subject" value="{{ camp.subject }}" placeholder="عنوان يراه العميل"></div>
+  <div class="field"><label>نص الرسالة (عربي/إنجليزي) — يمكنك استخدام {{ '{الشركة}' }} لاسم الشركة</label>
+    <textarea name="body" rows="9" placeholder="اكتب الرسالة هنا…">{{ camp.body }}</textarea></div>
+  <div class="field"><label>الصورة (اختياري — حتى ٣ ميجابايت)</label><input type="file" name="image" accept="image/*"></div>
+  <div class="field"><label>طريقة عرض الصورة</label><div class="chips">
+    <label><input type="radio" name="image_mode" value="none" {{ 'checked' if camp.image_mode == 'none' }}> بلا صورة</label>
+    <label><input type="radio" name="image_mode" value="inline" {{ 'checked' if camp.image_mode == 'inline' }}> داخل الرسالة</label>
+    <label><input type="radio" name="image_mode" value="attach" {{ 'checked' if camp.image_mode == 'attach' }}> كمرفق</label>
+  </div>{% if camp.image_attachment_id %}<p class="small muted">صورة مرفوعة حاليًا ✓</p>{% endif %}</div>
+  <div class="field"><div class="chips"><label><input type="checkbox" name="mark_as_offer" {{ 'checked' if camp.mark_as_offer }}> احتسِب هذه الحملة «عرضًا» (تظهر في تقرير العروض وتُسجّل تاريخ إرسال عرض للشركة)</label></div></div>
+  <button class="btn">حفظ</button>
+</form></div>
+
+<div class="card"><div class="head2"><h2>المعاينة والتجربة</h2></div>
+<div class="row" style="gap:8px;margin-bottom:8px">
+  <button type="button" class="btn sm ghost" onclick="pvw(390)">📱 جوال</button>
+  <button type="button" class="btn sm ghost" onclick="pvw(640)">💻 كمبيوتر</button>
+  <a class="btn sm ghost" href="/marketing/campaign/{{ camp.id }}/preview" target="_blank">فتح في نافذة</a>
+</div>
+<div style="text-align:center;background:#eef0f3;padding:14px;border-radius:12px;overflow:auto">
+  <iframe id="pv" src="/marketing/campaign/{{ camp.id }}/preview" style="width:390px;max-width:100%;height:520px;border:0;background:#fff;border-radius:8px"></iframe></div>
+<form method="post" action="/marketing/campaign/{{ camp.id }}/test" class="row" style="gap:8px;margin-top:10px;align-items:flex-end">
+  <div><label>إرسال نسخة تجريبية إلى</label><input name="to" value="{{ my_email }}" class="ltr"></div>
+  <button class="btn sm">إرسال نسخة تجريبية</button>
+</form></div>
+{% endif %}
+
+<div class="card"><div class="head2"><h2>الإطلاق</h2></div>
+{% if camp.status == 'draft' or camp.status == 'paused' %}
+  {% if blockers %}<p class="small">قبل الإطلاق أكمل:</p><ul class="small">{% for b in blockers %}<li>{{ b }}</li>{% endfor %}</ul>{% endif %}
+  {% if can_launch %}
+  <form method="post" action="/marketing/campaign/{{ camp.id }}/launch" onsubmit="return confirm('إطلاق الحملة إلى {{ camp.total }} شركة؟ لا يمكن التراجع عن الرسائل المرسلة.')">
+    <button class="btn" {{ 'disabled' if blockers }}>إرسال الحملة إلى {{ camp.total }} شركة</button>
+  </form>
+  {% if camp.status == 'paused' %}<p class="small muted">الحملة متوقفة مؤقتًا — الإطلاق يستأنف الإرسال.</p>{% endif %}
+  {% else %}<p class="small muted">تحتاج صلاحية «إرسال حملات بريدية» للإطلاق.</p>{% endif %}
+{% elif camp.status == 'sending' %}
+  <p class="small">الحملة قيد الإرسال على الخادم — تستمر حتى لو أغلقت الصفحة.</p>
+  {% if can_launch %}<form method="post" action="/marketing/campaign/{{ camp.id }}/pause"><button class="btn ghost">إيقاف مؤقت</button></form>{% endif %}
+{% elif camp.status == 'done' %}
+  <p class="small ok">اكتملت الحملة. أطلقها: {{ camp.launched_by_name or camp.created_by_name }} · بدأت {{ fmt(camp.started_at) if camp.started_at }} · انتهت {{ fmt(camp.finished_at) if camp.finished_at }}</p>
+{% endif %}
+</div>
+
+<div class="card"><div class="head2"><h2>المستلمون وحالتهم</h2><span class="small muted">{{ "{:,}".format(rtotal) }} مستلم</span></div>
+<form method="get" action="/marketing/campaign/{{ camp.id }}" class="row" style="gap:8px;margin-bottom:10px">
+  <select name="rstatus"><option value="">كل الحالات</option>
+    {% for k, v in {'queued':'قيد الانتظار','sent':'أُرسلت','delivered':'تم التسليم','failed':'تعذّر','skipped':'مستبعد'}.items() %}<option value="{{ k }}" {{ 'selected' if rstatus == k }}>{{ v }}</option>{% endfor %}</select>
+  <button class="btn sm">تصفية</button></form>
+{% if recs %}<div class="tablewrap"><table><tr><th>الشركة</th><th>البريد</th><th>الحالة</th><th>التفاصيل</th><th>وقت الإرسال</th></tr>
+{% set st = {'queued':('','قيد الانتظار'),'sending':('','جارٍ'),'sent':('ok','أُرسلت'),'delivered':('ok','تم التسليم'),'failed':('err','تعذّر'),'skipped':('warn','مستبعد')} %}
+{% for r in recs %}<tr><td translate="no">{{ r.company_name }}</td><td class="ltr small" translate="no">{{ r.email }}</td>
+<td><span class="pill {{ st.get(r.status,('','?'))[0] }} sm">{{ st.get(r.status,('','?'))[1] }}</span></td>
+<td class="small muted">{{ r.detail or '—' }}</td><td class="small">{{ fmt(r.sent_at) if r.sent_at else '—' }}</td></tr>{% endfor %}</table></div>
+{% if rpages > 1 %}<div class="row" style="gap:8px;margin-top:10px;align-items:center">
+  {% if rpage > 1 %}<a class="btn sm ghost" href="/marketing/campaign/{{ camp.id }}?rstatus={{ rstatus }}&rpage={{ rpage - 1 }}">السابق</a>{% endif %}
+  <span class="small muted">صفحة {{ rpage }} من {{ rpages }}</span>
+  {% if rpage < rpages %}<a class="btn sm ghost" href="/marketing/campaign/{{ camp.id }}?rstatus={{ rstatus }}&rpage={{ rpage + 1 }}">التالي</a>{% endif %}
+</div>{% endif %}
+{% else %}<p class="muted small" style="margin:0">لا مستلمون مطابقون.</p>{% endif %}</div>
+
+<script>
+function pvw(w){var f=document.getElementById('pv');f.style.width=w+'px'}
+{% if camp.status == 'sending' %}
+(function(){var el=document.getElementById('live');function upd(){fetch('/marketing/campaign/'+el.dataset.cid+'/feed.json').then(function(r){return r.json()}).then(function(j){
+  var c=j.counts;document.getElementById('c-queued').textContent=c.queued+c.sending;
+  document.getElementById('c-sent').textContent=c.sent+c.delivered;document.getElementById('c-failed').textContent=c.failed;
+  document.getElementById('c-skipped').textContent=c.skipped;if(j.status!=='sending')location.reload();}).catch(function(){})}
+setInterval(upd,6000)})();
+{% endif %}
+</script>
+{% endblock %}

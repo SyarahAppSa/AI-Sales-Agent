@@ -1,0 +1,404 @@
+"""مركز التسويق الذكي — محرّك الحملات البريدية (اختيار حتى ١٠٠٠ شركة، رسالة + صورة، إرسال خلفي آمن).
+
+يعيد استخدام بنية البريد القائمة بالكامل (MailAccount + مزوّد الإرسال + OutgoingEmail) وقوائم الإيقاف
+والأهلية (is_suppressed + marketable) وسجل نشاط الشركة (log_activity) وطلب إيقاف الاشتراك (apply_opt_out)،
+فلا يمسّ منظومة العروض القائمة. كل مستلم رسالة مستقلة تحفظ خصوصية العناوين. الإرسال يتوقّف على:
+المحرّك مُفعّل + سقف بريد يومي > ٠ + صلاحية «إرسال حملات بريدية» — والاختبار (نسخة تجريبية) متاح دائمًا.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+
+from sqlalchemy import func, select
+
+from . import marketing as MK
+from .config import settings
+from .db import session_scope
+from .mail import get_provider
+from .mail.base import OutgoingEmail
+from .models import (Attachment, Company, Contact, MailAccount, MarketingCampaign,
+                     MarketingSend, User)
+from .outreach import OPT_OUT_LINE, active_account, is_suppressed, render_html
+from .timeutil import now_utc
+
+MAX_RECIPIENTS = 1000        # الحد الأقصى للمستلمين في الحملة الواحدة
+SCAN_CAP = 12000             # حدّ فحص المرشّحين عند «تحديد حتى ١٠٠٠» (أمان أداء)
+SEND_BATCH = 40              # دفعة الإرسال في كل دورة عامل (مراعاة حدود المزوّد)
+
+
+# ---------------------------------------------------------------- الأهلية وبريد الشركة
+
+def company_email(c: Company) -> str | None:
+    e = c.primary("email")
+    return e.value.strip().lower() if e and e.value else None
+
+
+def eligibility(s, c: Company) -> tuple[bool, str, str | None]:
+    """(مؤهّل؟، السبب، البريد المعتمد) — يعيد استخدام قواعد الأهلية المُمتثِلة في مركز التسويق."""
+    ok, why = MK.marketable(s, c, "email")
+    return ok, why, company_email(c)
+
+
+# ---------------------------------------------------------------- تصفّح الشركات التي لديها بريد
+
+def _email_subq():
+    return select(Contact.company_id).where(Contact.kind == "email", Contact.verified.is_(True))
+
+
+def browse(s, *, q: str = "", activity: str = "", city: str = "", seg: str = "",
+           no_prior_offer: bool = False, page: int = 1, per: int = 50) -> tuple[list[dict], int, dict]:
+    """صفوف الشركات التي لديها بريد موثّق، مع الأهلية والسبب وآخر عرض. يعيد (الصفوف، الإجمالي، إحصاء)."""
+    base = select(Company).where(Company.is_test.is_(False), Company.id.in_(_email_subq()))
+    if q:
+        like = f"%{q.strip()}%"
+        base = base.where(Company.name.like(like) | Company.domain.like(like))
+    if activity:
+        base = base.where(Company.activity.like(f"%{activity.strip()}%"))
+    if city:
+        base = base.where(Company.city.like(f"%{city.strip()}%"))
+    if no_prior_offer:
+        base = base.where(Company.offer_sent_at.is_(None))
+    total = s.scalar(select(func.count()).select_from(base.subquery())) or 0
+    q2 = base.order_by(Company.priority.desc(), Company.id.desc()).limit(per).offset(max(0, (page - 1) * per))
+    rows, eligible_on_page = [], 0
+    for c in s.scalars(q2):
+        if seg and MK.segment(c) != seg:
+            continue
+        ok, why, email = eligibility(s, c)
+        if ok:
+            eligible_on_page += 1
+        rows.append({"id": c.id, "name": c.name, "email": email or "—", "activity": c.activity,
+                     "city": c.city, "segment_ar": MK.SEGMENTS[MK.segment(c)], "offer_at": c.offer_sent_at,
+                     "eligible": ok, "reason": why})
+    return rows, total, {"with_email": total, "eligible_on_page": eligible_on_page}
+
+
+def with_email_total(s) -> int:
+    return s.scalar(select(func.count()).select_from(
+        select(Company.id).where(Company.is_test.is_(False), Company.id.in_(_email_subq())).subquery())) or 0
+
+
+# ---------------------------------------------------------------- حلّ قائمة المستلمين (اختيار + تحديد الكل)
+
+def resolve_ids(s, *, ids: list[int] | None = None, select_all: bool = False, filters: dict | None = None,
+                limit: int = MAX_RECIPIENTS) -> list[int]:
+    """يعيد معرّفات الشركات المختارة (صريحة أو «تحديد حتى ١٠٠٠» على نتائج الفلترة)، بحدّ أقصى."""
+    if not select_all:
+        return list(dict.fromkeys(ids or []))[:limit]
+    f = filters or {}
+    base = select(Company.id).where(Company.is_test.is_(False), Company.id.in_(_email_subq()))
+    if f.get("q"):
+        like = f"%{f['q'].strip()}%"
+        base = base.where(Company.name.like(like) | Company.domain.like(like))
+    if f.get("activity"):
+        base = base.where(Company.activity.like(f"%{f['activity'].strip()}%"))
+    if f.get("city"):
+        base = base.where(Company.city.like(f"%{f['city'].strip()}%"))
+    if f.get("no_prior_offer"):
+        base = base.where(Company.offer_sent_at.is_(None))
+    out, scanned, seg = [], 0, f.get("seg") or ""
+    for cid in s.scalars(base.order_by(Company.priority.desc(), Company.id.desc()).limit(SCAN_CAP)):
+        scanned += 1
+        c = s.get(Company, cid)
+        if seg and MK.segment(c) != seg:
+            continue
+        ok, _why, _email = eligibility(s, c)
+        if ok:
+            out.append(cid)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def preview(s, ids: list[int]) -> dict:
+    """ملخّص قبل الإنشاء: المختار، المؤهّل، المستبعد بالأسباب، وإزالة البريد المكرر."""
+    selected = len(ids)
+    seen_emails: set[str] = set()
+    eligible, excluded, reasons, dedup = [], [], {}, 0
+    for cid in ids:
+        c = s.get(Company, cid)
+        if c is None:
+            continue
+        ok, why, email = eligibility(s, c)
+        if not ok or not email:
+            excluded.append({"name": c.name, "reason": why})
+            reasons[why] = reasons.get(why, 0) + 1
+            continue
+        if email in seen_emails:
+            dedup += 1
+            continue
+        seen_emails.add(email)
+        eligible.append((cid, c.name, email))
+    return {"selected": selected, "eligible": len(eligible), "excluded": len(excluded),
+            "dedup_removed": dedup, "reasons": reasons, "recipients": eligible}
+
+
+# ---------------------------------------------------------------- إنشاء الحملة (مسودّة + مستلمون)
+
+def create_campaign(s, user: User, name: str, ids: list[int], *, subject: str = "", body: str = "") -> MarketingCampaign:
+    pv = preview(s, ids)
+    acct = preferred_account(s)
+    camp = MarketingCampaign(name=name[:200] or "حملة بريدية", status="draft", subject=subject[:300], body=body,
+                             created_by=user.id, created_by_name=user.name,
+                             mail_account_id=(acct.id if acct else None),
+                             build_summary={k: pv[k] for k in ("selected", "eligible", "excluded", "dedup_removed", "reasons")},
+                             total=pv["eligible"])
+    s.add(camp)
+    s.flush()
+    for cid, cname, email in pv["recipients"]:
+        s.add(MarketingSend(campaign_id=camp.id, company_id=cid, company_name=cname[:300], email=email, status="queued"))
+    return camp
+
+
+# ---------------------------------------------------------------- رابط إلغاء الاشتراك (موقّع، بلا تسجيل دخول)
+
+def unsub_token(send: MarketingSend) -> str:
+    raw = f"{send.campaign_id}:{send.company_id}:{send.email}"
+    sig = hmac.new(settings.secret_key.encode(), raw.encode(), hashlib.sha256).hexdigest()[:24]
+    import base64
+    b = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+    return f"{b}.{sig}"
+
+
+def verify_unsub(token: str) -> tuple[int, int, str] | None:
+    try:
+        b, sig = token.split(".", 1)
+        import base64
+        raw = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode()
+        good = hmac.new(settings.secret_key.encode(), raw.encode(), hashlib.sha256).hexdigest()[:24]
+        if not hmac.compare_digest(sig, good):
+            return None
+        cid, coid, email = raw.split(":", 2)
+        return int(cid), int(coid), email
+    except (ValueError, TypeError):
+        return None
+
+
+# ---------------------------------------------------------------- تركيب الرسالة
+
+def _apply_placeholders(text: str, company_name: str) -> str:
+    return (text or "").replace("{الشركة}", company_name).replace("{company}", company_name)
+
+
+def render_message(campaign: MarketingCampaign, send: MarketingSend, account: MailAccount) -> tuple[str, str, str]:
+    base = settings.public_base_url.rstrip("/")
+    unsub_url = f"{base}/u/{unsub_token(send)}"
+    subject = _apply_placeholders(campaign.subject or campaign.name, send.company_name)
+    body = _apply_placeholders(campaign.body, send.company_name)
+    sig = account.signature_html or ""
+    img_html = ""
+    if campaign.image_mode == "inline" and campaign.image_attachment_id:
+        img_html = (f"<p style='margin:14px 0'><img src='{base}/campaign-image/{campaign.image_attachment_id}' "
+                    f"alt='' style='max-width:100%;height:auto;border-radius:10px'></p>")
+    html_body = render_html(body, sig)
+    # نحقن الصورة قبل التذييل، ونضيف سطر إلغاء الاشتراك
+    html_body = html_body.replace("<div style='margin-top:18px'>", img_html + "<div style='margin-top:18px'>", 1)
+    unsub_html = (f"<p style='margin-top:10px;font-size:12px;color:#6b7280'>لإلغاء الاشتراك في الرسائل "
+                  f"التسويقية <a href='{unsub_url}' style='color:#6b7280'>اضغط هنا</a>.</p>")
+    html_body = html_body.replace("</div>", unsub_html + "</div>", 1) if unsub_html not in html_body else html_body
+    # النص الصريح
+    sig_text = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", sig)).strip()
+    text = f"{body}\n\n{sig_text}\n\n{OPT_OUT_LINE}\nلإلغاء الاشتراك: {unsub_url}"
+    return subject, text, html_body
+
+
+def preferred_account(s) -> MailAccount | None:
+    """حساب إرسال الحملات: يُفضّل حساب Resend المعتمد إن وُجد، وإلا الحساب النشط العام."""
+    r = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "resend")
+                 .order_by(MailAccount.id))
+    return r or active_account(s)
+
+
+def _account(s, campaign: MarketingCampaign) -> MailAccount | None:
+    return (s.get(MailAccount, campaign.mail_account_id) if campaign.mail_account_id else None) or preferred_account(s)
+
+
+# ---------------------------------------------------------------- نسخة تجريبية
+
+def test_send(s, campaign: MarketingCampaign, to_email: str) -> tuple[bool, str]:
+    acct = _account(s, campaign)
+    if not acct:
+        return False, "لا يوجد حساب بريد معتمد."
+    fake = MarketingSend(campaign_id=campaign.id or 0, company_id=0, company_name="شركة تجريبية", email=to_email)
+    subject, text, html_body = render_message(campaign, fake, acct)
+    out = _build_email(s, campaign, acct, to_email, "[تجربة] " + subject, text, html_body)
+    try:
+        res = get_provider(acct).send(out)
+    except Exception as e:  # noqa: BLE001
+        return False, str(e)[:300]
+    return (True, "أُرسلت النسخة التجريبية.") if (res and res.accepted) else (False, (res.detail if res else "تعذّر الإرسال"))
+
+
+def _build_email(s, campaign, acct, to_email, subject, text, html_body) -> OutgoingEmail:
+    data = name = mime = None
+    if campaign.image_mode == "attach" and campaign.image_attachment_id:
+        att = s.get(Attachment, campaign.image_attachment_id)
+        if att:
+            data, name, mime = att.read_bytes(), att.filename, att.mime_type
+    return OutgoingEmail(from_addr=acct.sender_address, from_name=acct.sender_name, to=to_email, subject=subject,
+                         text=text, html=html_body, reply_to=acct.reply_mailbox or None,
+                         attachment_name=name, attachment_bytes=data, attachment_mime=mime or "application/octet-stream",
+                         headers={"X-Mandoob-Campaign": str(campaign.id or 0)})
+
+
+# ---------------------------------------------------------------- الإطلاق (بوّابات أمان)
+
+def launch_blockers(s, campaign: MarketingCampaign) -> list[str]:
+    """أسباب منع الإطلاق الفعلي (فارغة = يجوز). الاختبار لا يمرّ من هنا."""
+    st = MK.settings(s)
+    out = []
+    if not st.get("master_on"):
+        out.append("المحرّك موقوف — فعّله من إعدادات مركز التسويق أولًا.")
+    if (st.get("email_daily_cap") or 0) <= 0:
+        out.append("السقف اليومي للبريد = ٠ — اضبط سقفًا يوميًا في الإعدادات قبل الإطلاق.")
+    if not _account(s, campaign):
+        out.append("لا يوجد حساب بريد معتمد.")
+    if campaign.total <= 0:
+        out.append("لا يوجد مستلمون مؤهّلون في هذه الحملة.")
+    if not (campaign.subject or "").strip() or not (campaign.body or "").strip():
+        out.append("أكمل عنوان الرسالة ونصّها.")
+    return out
+
+
+def launch(s, campaign: MarketingCampaign, user: User) -> tuple[bool, str]:
+    if campaign.status == "sending":
+        return True, "الحملة قيد الإرسال بالفعل."
+    if campaign.status in ("done", "canceled"):
+        return False, "لا يمكن إطلاق حملة منتهية."
+    blockers = launch_blockers(s, campaign)
+    if blockers:
+        return False, blockers[0]
+    campaign.status = "sending"
+    campaign.started_at = campaign.started_at or now_utc()
+    campaign.launched_by_name = user.name
+    return True, f"بدأ إرسال الحملة إلى {campaign.total} شركة."
+
+
+def set_status(s, campaign: MarketingCampaign, status: str) -> None:
+    campaign.status = status
+    if status in ("done", "canceled"):
+        campaign.finished_at = now_utc()
+
+
+# ---------------------------------------------------------------- الإرسال الخلفي (عامل)
+
+def sent_today_count(s) -> int:
+    from .timeutil import riyadh_day_bounds_utc, riyadh_today
+    start, end = riyadh_day_bounds_utc(riyadh_today())
+    return s.scalar(select(func.count(MarketingSend.id)).where(
+        MarketingSend.status.in_(("sent", "delivered")), MarketingSend.sent_at >= start,
+        MarketingSend.sent_at < end)) or 0
+
+
+def tick() -> dict:
+    """دورة عامل واحدة: يرسل دفعة من رسائل الحملات الجارية ضمن السقف اليومي. آمن للتكرار."""
+    stats = {"sent": 0, "failed": 0, "skipped": 0, "held": 0}
+    with session_scope() as s:
+        cap = int(MK.settings(s).get("email_daily_cap") or 0)
+        if cap <= 0 or not MK.settings(s).get("master_on"):
+            return stats
+        remaining_today = max(0, cap - sent_today_count(s))
+        if remaining_today <= 0:
+            stats["held"] = 1
+            return stats
+        budget = min(SEND_BATCH, remaining_today)
+        rows = list(s.execute(
+            select(MarketingSend.id).join(MarketingCampaign, MarketingCampaign.id == MarketingSend.campaign_id)
+            .where(MarketingSend.status == "queued", MarketingCampaign.status == "sending")
+            .order_by(MarketingSend.id).limit(budget)).scalars())
+    for sid in rows:
+        _send_one(sid)
+        # نعيد قراءة النتيجة بإيجاز للإحصاء
+    with session_scope() as s:
+        # إتمام الحملات التي فرغت طوابيرها
+        for camp in s.scalars(select(MarketingCampaign).where(MarketingCampaign.status == "sending")):
+            left = s.scalar(select(func.count(MarketingSend.id)).where(
+                MarketingSend.campaign_id == camp.id, MarketingSend.status.in_(("queued", "sending")))) or 0
+            if left == 0:
+                camp.status, camp.finished_at = "done", now_utc()
+    stats["sent"] = len(rows)
+    return stats
+
+
+def _send_one(send_id: int) -> None:
+    """يرسل رسالة واحدة بأمان: يحجزها (sending) في معاملة، ثم يرسل، ثم يثبّت النتيجة — يمنع الإرسال المزدوج."""
+    with session_scope() as s:
+        send = s.get(MarketingSend, send_id)
+        if not send or send.status != "queued":
+            return
+        campaign = s.get(MarketingCampaign, send.campaign_id)
+        company = s.get(Company, send.company_id)
+        if not campaign or campaign.status != "sending" or not company:
+            return
+        # إعادة تحقق لحظة الإرسال: قد يكون العميل طلب الإيقاف بعد التجهيز
+        why = is_suppressed(s, company, send.email, "email")
+        if company.is_test:
+            why = "بيانات تجريبية"
+        if company.do_not_contact or why:
+            send.status, send.detail, send.updated_at = "skipped", (why or "طلب إيقاف التواصل"), now_utc()
+            return
+        send.status, send.updated_at = "sending", now_utc()  # حجز
+    with session_scope() as s:
+        send = s.get(MarketingSend, send_id)
+        campaign = s.get(MarketingCampaign, send.campaign_id)
+        acct = _account(s, campaign)
+        if not acct:
+            send.status, send.detail = "queued", "لا يوجد حساب بريد"
+            return
+        subject, text, html_body = render_message(campaign, send, acct)
+        out = _build_email(s, campaign, acct, send.email, subject, text, html_body)
+        err = ""
+        try:
+            res = get_provider(acct).send(out)
+        except Exception as e:  # noqa: BLE001
+            res, err = None, str(e)[:300]
+        if res and res.accepted:
+            send.status, send.sent_at, send.updated_at = "sent", now_utc(), now_utc()
+            send.provider_message_id = res.provider_message_id
+            send.internet_message_id = res.internet_message_id or out.message_id
+            send.detail = res.detail or ""
+            _record_sent(s, campaign, send)
+        else:
+            send.status, send.detail, send.updated_at = "failed", (res.detail if res else err), now_utc()
+
+
+def _record_sent(s, campaign: MarketingCampaign, send: MarketingSend) -> None:
+    """يسجّل الإرسال في ملف الشركة، ويحدّث حالة العرض إن كانت الحملة عرضًا."""
+    from .companies import log_activity
+    c = s.get(Company, send.company_id)
+    if not c:
+        return
+    log_activity(s, c.id, "campaign_sent", f"حملة بريدية: {campaign.subject or campaign.name}",
+                 f"من {campaign.created_by_name or ''} — إلى {send.email}", ref_type="marketing_campaign", ref_id=campaign.id)
+    if campaign.mark_as_offer:
+        c.offer_sent_at = c.offer_sent_at or now_utc()
+        if c.stage == "new":
+            c.stage = "contacted"
+        c.last_action, c.last_action_at = f"أُرسلت حملة/عرض: {campaign.subject or campaign.name}", now_utc()
+
+
+# ---------------------------------------------------------------- تقارير
+
+def counts(s, campaign_id: int) -> dict:
+    rows = s.execute(select(MarketingSend.status, func.count(MarketingSend.id))
+                     .where(MarketingSend.campaign_id == campaign_id).group_by(MarketingSend.status)).all()
+    d = {k: 0 for k in ("queued", "sending", "sent", "delivered", "failed", "skipped")}
+    for st, n in rows:
+        d[st] = n
+    d["total"] = sum(d[k] for k in ("queued", "sending", "sent", "delivered", "failed", "skipped"))
+    return d
+
+
+def recipients(s, campaign_id: int, status: str = "", page: int = 1, per: int = 100) -> tuple[list[MarketingSend], int]:
+    q = select(MarketingSend).where(MarketingSend.campaign_id == campaign_id)
+    if status:
+        q = q.where(MarketingSend.status == status)
+    total = s.scalar(select(func.count()).select_from(q.subquery())) or 0
+    rows = list(s.scalars(q.order_by(MarketingSend.id).limit(per).offset(max(0, (page - 1) * per))))
+    return rows, total
+
+
+def list_campaigns(s, limit: int = 50) -> list[MarketingCampaign]:
+    return list(s.scalars(select(MarketingCampaign).order_by(MarketingCampaign.id.desc()).limit(limit)))

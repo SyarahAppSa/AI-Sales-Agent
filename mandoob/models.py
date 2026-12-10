@@ -1087,3 +1087,53 @@ class SecurityEvent(Base):
     detail: Mapped[str] = mapped_column(String(500), default="")
     action_taken: Mapped[str] = mapped_column(String(200), default="")
     read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+
+
+# ---------------------------------------------------------------- مركز التسويق الذكي: الحملات البريدية
+
+class MarketingCampaign(Base):
+    """حملة بريدية تسويقية مستقلة (حتى ١٠٠٠ شركة). تعيد استخدام بنية البريد القائمة للإرسال الفعلي.
+    جدول جديد — لا يمسّ منظومة العروض (Campaign) ولا يحتاج ترحيلًا."""
+    __tablename__ = "marketing_campaigns"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # draft / sending / paused / done / canceled
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    subject: Mapped[str] = mapped_column(String(300), default="")
+    body: Mapped[str] = mapped_column(Text, default="")              # نص الرسالة (عربي/إنجليزي)
+    image_attachment_id: Mapped[Optional[int]] = mapped_column(ForeignKey("attachments.id"))
+    image_mode: Mapped[str] = mapped_column(String(10), default="none")  # none / inline / attach
+    mark_as_offer: Mapped[bool] = mapped_column(Boolean, default=False)  # تُحتسب عرضًا (تقرير العروض + offer_sent_at)
+    mail_account_id: Mapped[Optional[int]] = mapped_column(ForeignKey("mail_accounts.id"))
+    test_recipient: Mapped[str] = mapped_column(String(200), default="")
+    build_summary: Mapped[dict] = mapped_column(JSON, default=dict)   # {selected, eligible, excluded, dedup, reasons}
+    total: Mapped[int] = mapped_column(Integer, default=0)            # عدد المستلمين المجهّزين (مجمّد)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    created_by_name: Mapped[str] = mapped_column(String(120), default="")
+    launched_by_name: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    image: Mapped[Optional[Attachment]] = relationship()
+
+
+class MarketingSend(Base):
+    """مستلم واحد في حملة بريدية — رسالة مستقلة تحفظ خصوصية العناوين. فريد لكل (حملة، بريد) يمنع التكرار."""
+    __tablename__ = "marketing_sends"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "email", name="uq_mktsend_campaign_email"),
+        Index("ix_mktsend_campaign_status", "campaign_id", "status"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(ForeignKey("marketing_campaigns.id"), index=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    company_name: Mapped[str] = mapped_column(String(300), default="")
+    email: Mapped[str] = mapped_column(String(200))
+    # queued / sending / sent / delivered / failed / skipped
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    provider_message_id: Mapped[Optional[str]] = mapped_column(String(300))
+    internet_message_id: Mapped[Optional[str]] = mapped_column(String(300), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
