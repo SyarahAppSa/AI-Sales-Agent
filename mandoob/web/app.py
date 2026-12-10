@@ -1076,7 +1076,8 @@ async def marketing_campaign_pause(cid: int, request: Request, user: User = Depe
 
 
 @app.get("/marketing/campaign/{cid}/preview", response_class=HTMLResponse)
-def marketing_campaign_preview(cid: int, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+def marketing_campaign_preview(cid: int, vip: int = 0, user: User = Depends(require_marketing),
+                               s=Depends(get_db, scope="function")):
     from .. import campaigns as CM
     from ..models import MailAccount, MarketingCampaign, MarketingSend
     camp = s.get(MarketingCampaign, cid) or _404()
@@ -1084,7 +1085,7 @@ def marketing_campaign_preview(cid: int, user: User = Depends(require_marketing)
     from ..outreach import active_account
     acct = acct or active_account(s) or MailAccount(sender_address="sales@sayaraup.test", sender_name="سيارة آب")
     fake = MarketingSend(campaign_id=camp.id, company_id=0, company_name="شركة العميل", email="preview@example.com")
-    _subject, _text, html_body = CM.render_message(camp, fake, acct)
+    _subject, _text, html_body = CM.render_message(camp, fake, acct, vip=bool(vip))
     return HTMLResponse(html_body)
 
 

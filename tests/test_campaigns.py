@@ -221,6 +221,34 @@ def test_companies_page_requires_login():
         assert c.get("/marketing/companies").status_code == 200
 
 
+def test_vip_block_and_detection():
+    from mandoob import campaigns as CP
+    vip_html = CP.render_campaign_html("مرحبًا\n\nنص", "", "سيارة آب", "", "http://x/u/t", vip=True)
+    norm_html = CP.render_campaign_html("مرحبًا\n\nنص", "", "سيارة آب", "", "http://x/u/t", vip=False)
+    assert "VIP" in vip_html and "كبار العملاء" in vip_html
+    assert "VIP" not in norm_html
+
+    class Big:
+        vehicles_estimate = 60
+        is_test = False
+
+    class Small:
+        vehicles_estimate = 2
+        is_test = False
+
+    assert CP.is_vip_company(Big()) is True       # أسطول كبير ⇒ VIP
+    assert CP.is_vip_company(Small()) is False     # أسطول صغير ⇒ عادي
+    assert CP.is_vip_company(None) is False
+
+
+def test_bilingual_en_blocks_render_ltr():
+    from mandoob import campaigns as CP
+    html = CP.render_campaign_html("عنوان عربي\n\nEN: English headline\n\nفقرة عربية\n\nEN: English line",
+                                   "", "سيارة آب", "", "http://x/u/t")
+    assert "English headline" in html and "dir=\"ltr\"" in html
+    assert "EN:" not in html                        # تُزال البادئة من الناتج
+
+
 def test_draft_then_attach_and_imageonly():
     """تجهيز مسودّة فارغة، صورة فقط (بلا نص)، ثم إضافة الشركات بنفس العرض."""
     from mandoob.models import Attachment

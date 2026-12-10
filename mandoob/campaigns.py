@@ -229,6 +229,37 @@ UNIFIED_NUMBER = "8003030305"     # الرقم الموحّد للعرض وال�
 INFO_EMAIL = "info@syarahapp.sa"  # بريد المعلومات — يظهر في كل رسالة
 
 
+# عرض كبار العملاء VIP — يظهر تلقائيًا للأساطيل الكبيرة (بطاقة فاخرة بنفسجي غامق + ذهبي)
+VIP_MIN_VEHICLES = 30             # حدّ اعتبار المنشأة من كبار العملاء (عدد المركبات)
+VIP_TITLE = "⭐ عرض كبار العملاء VIP · VIP Offer"
+VIP_AR = "مدير حساب مخصّص · أسعار خاصة للأساطيل الكبيرة · دعم أولوية ٢٤/٧ · تقارير تنفيذية شهرية"
+VIP_EN = "Dedicated account manager · Custom fleet pricing · 24/7 priority support · Monthly executive reports"
+
+
+def is_vip_company(c) -> bool:
+    """هل المنشأة من كبار العملاء؟ (أسطول كبير أو تقييم تسويقي مرتفع) — لإظهار عرض VIP."""
+    if c is None:
+        return False
+    if (getattr(c, "vehicles_estimate", 0) or 0) >= VIP_MIN_VEHICLES:
+        return True
+    try:
+        pts, _ = MK.score(c)
+        return MK.score_band(pts) == "high"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _vip_html() -> str:
+    return (
+        f"<div style=\"margin:22px 0;background:#1e0b3f;"
+        f"background-image:linear-gradient(135deg,#1e0b3f 0%,#3b1570 100%);"
+        f"border:1px solid #e8c56a;border-radius:14px;padding:20px 22px;text-align:right;\">"
+        f"<div style=\"color:#e8c56a;font-size:16px;font-weight:800;margin-bottom:8px;\">{VIP_TITLE}</div>"
+        f"<div style=\"color:#f3ecff;font-size:14px;line-height:1.9;\">{VIP_AR}"
+        f"<br><span dir=\"ltr\" style=\"display:inline-block;color:#c9b7ea;font-size:13px;\">{VIP_EN}</span>"
+        f"</div></div>")
+
+
 def _promo_html() -> str:
     if not (PROMO_ON and PROMO_TEXT.strip()):
         return ""
@@ -255,7 +286,8 @@ def _contact_html() -> str:
             f"{wa}{num}{info}</div>")
 
 
-def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str) -> str:
+def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str,
+                         vip: bool = False) -> str:
     """قالب بريد بهوية «سيارة آب» (بنفسجي متدرّج، شعار، لمسة سماوية، بطاقة فاتحة أنيقة).
     بنية جداول متوافقة مع عملاء البريد، RTL."""
     # ثنائي اللغة: الفقرة التي تبدأ بـ "EN:" تُعرض إنجليزية (LTR، أهدأ لونًا).
@@ -306,7 +338,7 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         f"line-height:3px;font-size:0;\">&nbsp;</td></tr>"
         # المتن — شارة المناسبة، العنوان والنص، الصورة، التوقيع، ثم التواصل (واتساب/الموحّد/info)
         f"<tr><td style=\"padding:30px;color:#2a2140;font-size:15px;line-height:2;text-align:right;\">"
-        f"{_promo_html()}{paras}{img_html}{sig_block}{_contact_html()}</td></tr>"
+        f"{_promo_html()}{paras}{img_html}{(_vip_html() if vip else '')}{sig_block}{_contact_html()}</td></tr>"
         # التذييل
         f"<tr><td style=\"background:#faf8fe;padding:20px 30px;text-align:right;color:#8c7fa6;"
         f"font-size:12px;line-height:1.9;border-top:1px solid #ece6f6;\">"
@@ -320,7 +352,8 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         f"</td></tr></table></div>")
 
 
-def render_message(campaign: MarketingCampaign, send: MarketingSend, account: MailAccount) -> tuple[str, str, str]:
+def render_message(campaign: MarketingCampaign, send: MarketingSend, account: MailAccount,
+                   vip: bool = False) -> tuple[str, str, str]:
     base = settings.public_base_url.rstrip("/")
     unsub_url = f"{base}/u/{unsub_token(send)}"
     subject = _apply_placeholders(campaign.subject or campaign.name, send.company_name)
@@ -332,7 +365,7 @@ def render_message(campaign: MarketingCampaign, send: MarketingSend, account: Ma
         img_html = (f"<div style=\"margin:18px 0;\"><img src=\"{base}/campaign-image/{campaign.image_attachment_id}\" "
                     f"alt=\"\" style=\"display:block;max-width:100%;height:auto;border-radius:12px;"
                     f"border:1px solid #eef1f4;\"></div>")
-    html_body = render_campaign_html(body, sig, brand, img_html, unsub_url)
+    html_body = render_campaign_html(body, sig, brand, img_html, unsub_url, vip=vip)
     # النص الصريح
     sig_text = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", sig)).strip()
     text = f"{body}\n\n{sig_text}\n\n{OPT_OUT_LINE}\nلإلغاء الاشتراك: {unsub_url}"
@@ -352,12 +385,12 @@ def _account(s, campaign: MarketingCampaign) -> MailAccount | None:
 
 # ---------------------------------------------------------------- نسخة تجريبية
 
-def test_send(s, campaign: MarketingCampaign, to_email: str) -> tuple[bool, str]:
+def test_send(s, campaign: MarketingCampaign, to_email: str, vip: bool = False) -> tuple[bool, str]:
     acct = _account(s, campaign)
     if not acct:
         return False, "لا يوجد حساب بريد معتمد."
     fake = MarketingSend(campaign_id=campaign.id or 0, company_id=0, company_name="شركة تجريبية", email=to_email)
-    subject, text, html_body = render_message(campaign, fake, acct)
+    subject, text, html_body = render_message(campaign, fake, acct, vip=vip)
     out = _build_email(s, campaign, acct, to_email, "[تجربة] " + subject, text, html_body)
     err = ""
     try:
@@ -492,11 +525,12 @@ def _send_one(send_id: int) -> None:
     with session_scope() as s:
         send = s.get(MarketingSend, send_id)
         campaign = s.get(MarketingCampaign, send.campaign_id)
+        company = s.get(Company, send.company_id)
         acct = _account(s, campaign)
         if not acct:
             send.status, send.detail = "queued", "لا يوجد حساب بريد"
             return
-        subject, text, html_body = render_message(campaign, send, acct)
+        subject, text, html_body = render_message(campaign, send, acct, vip=is_vip_company(company))
         out = _build_email(s, campaign, acct, send.email, subject, text, html_body)
         err = ""
         try:
