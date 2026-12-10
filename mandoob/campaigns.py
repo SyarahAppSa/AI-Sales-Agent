@@ -328,16 +328,16 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         f"box-shadow:0 6px 22px rgba(60,20,120,.08);\">"
         # الترويسة — بنفسجي متدرّج مع الشعار
         f"<tr><td style=\"background:#3a1570;background-image:linear-gradient(120deg,#1e0b3f 0%,#4c1d95 55%,#7c3aed 100%);"
-        f"padding:30px 30px 26px;text-align:right;\">"
+        f"padding:22px 28px 20px;text-align:right;\">"
         f"<div style=\"color:#ffffff;font-size:26px;font-weight:800;letter-spacing:1px;\">{wordmark}</div>"
         f"<div style=\"color:#c4b6ec;font-size:13px;letter-spacing:3px;margin-top:2px;"
         f"font-family:Arial,sans-serif;\">syarah app</div>"
-        f"<div style=\"color:#d9ccf5;font-size:13px;margin-top:12px;\">{_BRAND_TAGLINE}</div></td></tr>"
+        f"<div style=\"color:#d9ccf5;font-size:12px;margin-top:8px;\">{_BRAND_TAGLINE}</div></td></tr>"
         # لمسة سماوية رفيعة
         f"<tr><td style=\"height:3px;background:#22d3ee;background-image:linear-gradient(90deg,#22d3ee,#7c3aed);"
         f"line-height:3px;font-size:0;\">&nbsp;</td></tr>"
         # المتن — شارة المناسبة، العنوان والنص، الصورة، التوقيع، ثم التواصل (واتساب/الموحّد/info)
-        f"<tr><td style=\"padding:30px;color:#2a2140;font-size:15px;line-height:2;text-align:right;\">"
+        f"<tr><td style=\"padding:24px 28px;color:#2a2140;font-size:15px;line-height:1.85;text-align:right;\">"
         f"{_promo_html()}{paras}{img_html}{(_vip_html() if vip else '')}{sig_block}{_contact_html()}</td></tr>"
         # التذييل
         f"<tr><td style=\"background:#faf8fe;padding:20px 30px;text-align:right;color:#8c7fa6;"
