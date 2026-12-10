@@ -213,14 +213,17 @@ def _apply_placeholders(text: str, company_name: str) -> str:
     return (text or "").replace("{الشركة}", company_name).replace("{company}", company_name)
 
 
-# خط عربي رسمي آمن عبر عملاء البريد (Segoe UI/Tahoma متوفّران على ويندوز وأبل)
-_FONT = "'Segoe UI','Dubai',Tahoma,Arial,sans-serif"
-# هوية سيارة آب: بنفسجي غامق متدرّج + لمسة سماوية + لافندر فاتح
-_BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك"
+# خط رسمي قريب من خط البروفايل (Tajawal من جوجل — يُحمّل في عملاء البريد الداعمة مثل Apple Mail،
+# ويعود إلى Tahoma في غيرها)
+_FONT = "'Tajawal','Segoe UI','Dubai',Tahoma,Arial,sans-serif"
+_FONT_IMPORT = ("<style>@import url('https://fonts.googleapis.com/css2?"
+                "family=Tajawal:wght@400;500;700;800&display=swap');</style>")
+# هوية سيارة آب: بنفسجي غامق متدرّج + لمسة سماوية + لافندر فاتح — ثنائي اللغة
+_BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك · Smart fuel management for your fleet"
 _SITE = "syarahapp.sa"
 # عناصر قابلة للتعديل: عرض المناسبة + التواصل عبر واتساب والرقم الموحّد
 PROMO_ON = True
-PROMO_TEXT = "🎉 خصم ٥٠٪ بمناسبة العام الجديد 2027"
+PROMO_TEXT = "🎉 خصم ٥٠٪ بمناسبة العام الجديد 2027 · 50% OFF"
 WA_NUMBER = "9668003030305"       # رقم واتساب (الموحّد) بصيغة دولية لرابط wa.me
 UNIFIED_NUMBER = "8003030305"     # الرقم الموحّد للعرض والاتصال
 INFO_EMAIL = "info@syarahapp.sa"  # بريد المعلومات — يظهر في كل رسالة
@@ -239,11 +242,11 @@ def _promo_html() -> str:
 def _contact_html() -> str:
     wa = (f"<a href=\"https://wa.me/{WA_NUMBER}\" style=\"display:inline-block;background:#25d366;"
           f"color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:700;"
-          f"font-size:15px;\">💬 تواصل معنا عبر واتساب</a>") if WA_NUMBER else ""
-    num = (f"<div style=\"margin-top:12px;color:#4b3f63;font-size:14px;\">الرقم الموحّد: "
+          f"font-size:15px;\">💬 تواصل معنا عبر واتساب · Chat on WhatsApp</a>") if WA_NUMBER else ""
+    num = (f"<div style=\"margin-top:12px;color:#4b3f63;font-size:14px;\">الرقم الموحّد · Unified: "
            f"<a href=\"tel:{UNIFIED_NUMBER}\" style=\"color:#7c3aed;font-weight:800;text-decoration:none;\">"
            f"{UNIFIED_NUMBER}</a></div>") if UNIFIED_NUMBER else ""
-    info = (f"<div style=\"margin-top:6px;color:#4b3f63;font-size:14px;\">للمعلومات: "
+    info = (f"<div style=\"margin-top:6px;color:#4b3f63;font-size:14px;\">للمعلومات · Info: "
             f"<a href=\"mailto:{INFO_EMAIL}\" style=\"color:#7c3aed;font-weight:700;text-decoration:none;\">"
             f"{INFO_EMAIL}</a></div>") if INFO_EMAIL else ""
     if not (wa or num or info):
@@ -255,15 +258,27 @@ def _contact_html() -> str:
 def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str) -> str:
     """قالب بريد بهوية «سيارة آب» (بنفسجي متدرّج، شعار، لمسة سماوية، بطاقة فاتحة أنيقة).
     بنية جداول متوافقة مع عملاء البريد، RTL."""
+    # ثنائي اللغة: الفقرة التي تبدأ بـ "EN:" تُعرض إنجليزية (LTR، أهدأ لونًا).
+    # أول فقرة عربية = عنوان تشويقي بارز، وأول فقرة إنجليزية بعده = عنوان فرعي إنجليزي.
     blocks = [p for p in (body or "").split("\n\n") if p.strip()]
-    parts = []
-    for i, p in enumerate(blocks):
-        esc = _html.escape(p).replace(chr(10), "<br>")
-        if i == 0:                     # أول فقرة = عنوان تشويقي بارز بلون الهوية
+    parts, seen_ar_head, seen_en_head = [], False, False
+    for p in blocks:
+        is_en = p.lstrip().startswith("EN:")
+        txt = p.lstrip()[3:].strip() if is_en else p
+        esc = _html.escape(txt).replace(chr(10), "<br>")
+        if not is_en and not seen_ar_head:
+            seen_ar_head = True
             parts.append(f"<div style=\"font-size:22px;font-weight:800;color:#4c1d95;line-height:1.6;"
-                         f"margin:0 0 16px;\">{esc}</div>")
+                         f"margin:0 0 6px;\">{esc}</div>")
+        elif is_en and not seen_en_head:
+            seen_en_head = True
+            parts.append(f"<div dir=\"ltr\" style=\"font-size:16px;font-weight:700;color:#7c3aed;"
+                         f"text-align:left;line-height:1.5;margin:0 0 16px;\">{esc}</div>")
+        elif is_en:
+            parts.append(f"<p dir=\"ltr\" style=\"margin:0 0 15px;text-align:left;color:#6f6388;"
+                         f"font-size:14px;line-height:1.8;\">{esc}</p>")
         else:
-            parts.append(f"<p style=\"margin:0 0 15px;\">{esc}</p>")
+            parts.append(f"<p style=\"margin:0 0 6px;\">{esc}</p>")
     paras = "".join(parts)
     sig_block = ""
     if (signature_html or "").strip():
@@ -271,6 +286,7 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
                      f"color:#4b3f63;font-size:14px;line-height:1.9;\">{signature_html}</div>")
     wordmark = _html.escape(brand or "سيارة آب")
     return (
+        f"{_FONT_IMPORT}"
         f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:#f4f1fb;\">"
         f"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
         f"style=\"background:#f4f1fb;padding:26px 12px;\"><tr><td align=\"center\">"
