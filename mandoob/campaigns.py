@@ -373,7 +373,16 @@ def render_message(campaign: MarketingCampaign, send: MarketingSend, account: Ma
 
 
 def preferred_account(s) -> MailAccount | None:
-    """حساب إرسال الحملات: يُفضّل حساب Resend المعتمد إن وُجد، وإلا الحساب النشط العام."""
+    """حساب إرسال الحملات.
+
+    يُفضّل حساب SMTP نشط (نطاق المنصة الحقيقي الذي يصل إلى أي عميل) لأن حساب
+    Resend الحالي يعمل في وضع تجريبي ولا يصل إلا لبريد صاحب الحساب. فإن لم يوجد
+    SMTP نشط، يرجع لحساب Resend، وإلا للحساب النشط العام.
+    """
+    smtp = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "smtp")
+                    .order_by(MailAccount.id))
+    if smtp:
+        return smtp
     r = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "resend")
                  .order_by(MailAccount.id))
     return r or active_account(s)

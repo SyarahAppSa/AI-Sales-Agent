@@ -299,6 +299,28 @@ def test_web_draft_prepare_test_then_attach():
         assert camp.total == 1 and camp.image_attachment_id and (camp.build_summary or {}).get("tests")
 
 
+def test_preferred_account_prefers_smtp_over_resend():
+    """حساب إرسال الحملات يُفضّل SMTP (نطاق حقيقي يصل لأي عميل) على Resend التجريبي."""
+    from mandoob.models import MailAccount
+    with session_scope() as s:
+        made = []
+        for provider, addr in (("resend", "onboarding@resend.dev"), ("smtp", "dheya@mandoob.live")):
+            a = MailAccount(provider=provider, sender_address=addr, sender_name="سيارة آب", active=True)
+            s.add(a); made.append(a)
+        s.flush()
+        try:
+            acct = CM.preferred_account(s)
+            assert acct is not None and acct.provider == "smtp", f"اختير {acct and acct.provider}"
+            # عند غياب SMTP نشط يرجع لـ Resend
+            smtp = next(a for a in made if a.provider == "smtp")
+            smtp.active = False
+            s.flush()
+            assert CM.preferred_account(s).provider == "resend"
+        finally:
+            for a in made:
+                s.delete(a)
+
+
 def test_web_flow_create_edit_preview():
     """تدفّق الويب الكامل: إنشاء حملة من المحدّدين، تعديلها، ثم عرض صفحتها ومعاينتها."""
     with session_scope() as s:
