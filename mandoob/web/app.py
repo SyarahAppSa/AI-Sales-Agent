@@ -2730,7 +2730,12 @@ def target_run(cid: int, request: Request, user: User = Depends(require_manager)
 @app.post("/schedule")
 def save_schedule(request: Request, discovery_time: str = Form(...), daily_report_time: str = Form(...),
                   user: User = Depends(require_manager)):
-    jobs.put_setting("schedule", {"discovery_time": discovery_time, "daily_report_time": daily_report_time})
+    import re as _re
+    ok = lambda t: bool(_re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", (t or "").strip()))
+    if not (ok(discovery_time) and ok(daily_report_time)):
+        flash(request, "صيغة الوقت غير صحيحة. استخدم HH:MM بنظام ٢٤ ساعة (مثل 06:30).")
+        return back("/targets")
+    jobs.put_setting("schedule", {"discovery_time": discovery_time.strip(), "daily_report_time": daily_report_time.strip()})
     flash(request, f"سيعمل الاكتشاف يوميًا الساعة {discovery_time} بتوقيت الرياض")
     return back("/targets")
 
@@ -4614,7 +4619,12 @@ def portal_status(cid: int, request: Request, stage: str = Form(""), next_title:
         c.contacted_at, c.contacted_by_id = now_utc(), user.id
     if stage == "offer_sent":
         # تاريخ الإرسال كما سجّله الموظف (تواصل بنفسه من بريده أو هاتفه)
-        when = riyadh_to_utc(datetime.fromisoformat(offer_at)) if offer_at else now_utc()
+        when = now_utc()
+        if offer_at:
+            try:
+                when = riyadh_to_utc(datetime.fromisoformat(offer_at))
+            except ValueError:
+                pass
         c.offer_sent_at, c.offer_sent_by_id = when, user.id
         c.offer_note = (offer_note or "").strip()[:300] or c.offer_note
         changes.append(f"أُرسل عرض بتاريخ {fmt(when)}" + (f" — {c.offer_note}" if c.offer_note else ""))
@@ -4624,10 +4634,14 @@ def portal_status(cid: int, request: Request, stage: str = Form(""), next_title:
             t.status, t.done_at = "done", now_utc()
             changes.append(f"أُنجزت: {t.title}")
     if next_at:
-        due = riyadh_to_utc(datetime.fromisoformat(next_at))
-        s.add(Task(company_id=cid, owner_id=c.owner_id or user.id, kind="call", title=next_title or f"متابعة {c.name}", due_at=due))
-        c.next_action, c.next_action_at = next_title or "متابعة", due
-        changes.append(f"المتابعة القادمة: {fmt(due)}")
+        try:
+            due = riyadh_to_utc(datetime.fromisoformat(next_at))
+        except ValueError:
+            due = None
+        if due:
+            s.add(Task(company_id=cid, owner_id=c.owner_id or user.id, kind="call", title=next_title or f"متابعة {c.name}", due_at=due))
+            c.next_action, c.next_action_at = next_title or "متابعة", due
+            changes.append(f"المتابعة القادمة: {fmt(due)}")
     if changes:
         c.last_action, c.last_action_at = "؛ ".join(changes)[:300], now_utc()
         log_activity(s, cid, "status", f"تحديث من {user.name}", "\n".join(changes), user_id=user.id)

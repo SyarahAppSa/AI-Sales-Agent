@@ -62,7 +62,10 @@ def job_lock(name: str, minutes: int = 120):
 
 
 def _due(time_str: str, last_key: str) -> bool:
-    hh, mm = (int(x) for x in time_str.split(":"))
+    try:
+        hh, mm = (int(x) for x in (time_str or "").split(":"))
+    except (ValueError, AttributeError):
+        return False  # وقت مخزَّن غير صالح: لا نُسقط المهمة المجدولة كل دقيقة
     now = now_riyadh()
     if (now.hour, now.minute) < (hh, mm):
         return False
