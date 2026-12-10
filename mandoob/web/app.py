@@ -811,6 +811,51 @@ async def marketing_settings(request: Request, user: User = Depends(require_mark
     return back("/marketing#settings")
 
 
+@app.get("/marketing/supervisor", response_class=HTMLResponse)
+def marketing_supervisor(request: Request, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import autopilot as AP
+    from ..permissions import can as _can
+    return render(request, "supervisor.html", user, s, m=AP.metrics(s), ap=AP.settings(s),
+                  can_settings=_can(user, "manage_marketing_settings"),
+                  can_launch=_can(user, "launch_marketing_sends"))
+
+
+@app.get("/marketing/supervisor/feed.json")
+def marketing_supervisor_feed(user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import autopilot as AP
+    return {"m": AP.metrics(s), "auto_mode": bool(AP.settings(s).get("auto_mode"))}
+
+
+@app.post("/marketing/supervisor/settings")
+async def marketing_supervisor_settings(request: Request, user: User = Depends(require_marketing),
+                                        s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_settings")
+    from .. import autopilot as AP
+    form = await request.form()
+    try:
+        target = max(0, int(form.get("daily_target") or 0))
+    except (TypeError, ValueError):
+        target = 0
+    AP.set_settings(s, {"auto_mode": form.get("auto_mode") == "on", "daily_target": target,
+                        "grant_published_basis": form.get("grant_published_basis") == "on"}, by=user.name)
+    from ..auth import audit
+    audit(s, user, "autopilot_settings", user, auto_mode=form.get("auto_mode") == "on", daily_target=target)
+    flash(request, "حُفظت إعدادات الوكيل المشرف.")
+    return back("/marketing/supervisor")
+
+
+@app.post("/marketing/engine/stop")
+async def marketing_engine_stop(request: Request, user: User = Depends(require_marketing),
+                                s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_settings")
+    from .. import autopilot as AP
+    AP.stop_engine(s, by=user.name)
+    from ..auth import audit
+    audit(s, user, "autopilot_stop", user)
+    flash(request, "أُوقف المحرك: التشغيل الذاتي والمحرّك الرئيسي مُطفآن والحملات الجارية مُوقَفة مؤقتًا.", "warn")
+    return back("/marketing/supervisor")
+
+
 def _mk_need(user: User, perm: str) -> None:
     from ..permissions import can as _can
     if not _can(user, perm):

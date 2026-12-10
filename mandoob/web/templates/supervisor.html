@@ -1,0 +1,64 @@
+{% extends "base.html" %}{% block title %}تقرير الوكيل المشرف — مركز التسويق الذكي{% endblock %}{% block content %}
+<div class="dash-head" data-autorefresh="180"><div><h1>تقرير الوكيل المشرف</h1>
+<div class="date">قمع البحث والتحقق والإرسال — يتحدّث تلقائيًا. التكلفة الكبرى (بحث جوجل) تُعرض في «تكلفة الذكاء الاصطناعي».</div></div>
+<div style="display:flex;gap:8px;align-items:center">
+  <span class="pill {{ 'ok' if ap.auto_mode else 'warn' }}">{{ 'التشغيل الذاتي: مُفعّل' if ap.auto_mode else 'التشغيل الذاتي: موقوف' }}</span>
+  {% if can_settings %}<form method="post" action="/marketing/engine/stop" onsubmit="return confirm('إيقاف المحرك بالكامل الآن؟ يُطفأ التشغيل الذاتي والمحرّك الرئيسي وتتوقف الحملات الجارية مؤقتًا.')"><button class="btn danger">■ إيقاف المحرك</button></form>{% endif %}
+</div></div>
+
+{% if not ap.master_on or (ap.email_daily_cap or 0) <= 0 %}
+<div class="card" style="border-inline-start:4px solid var(--warn);background:var(--warn-soft)">
+<b>المحرك جاهز لكنه لا يُرسل بعد</b>
+<p class="small" style="margin:6px 0 0">لبدء الإرسال الفعلي للعملاء: (١) وثّق نطاق الإرسال في Resend (SPF/DKIM/DMARC)، (٢) فعّل «المحرّك الرئيسي» واضبط «السقف اليومي للبريد» في إعدادات مركز التسويق، (٣) فعّل «التشغيل الذاتي» أدناه. قبل ذلك يبقى المحرك في وضع التحضير والتقرير فقط.</p></div>
+{% endif %}
+
+<div class="mon-grid sec-tiles">
+  <div class="mon-tile"><div class="mt">اكتُشفت اليوم</div><div class="mv" id="m-disc">{{ "{:,}".format(m.discovered_today) }}</div><div class="mh">منشآت جديدة</div></div>
+  <div class="mon-tile"><div class="mt">بريد موثّق</div><div class="mv" id="m-ver">{{ "{:,}".format(m.verified_email) }}</div><div class="mh">إجمالي</div></div>
+  <div class="mon-tile"><div class="mt">قيد الاستكمال</div><div class="mv">{{ "{:,}".format(m.pending) }}</div><div class="mh">لم يُثبت بريدها</div></div>
+  <div class="mon-tile ok"><div class="mt">مؤهّلة للإرسال</div><div class="mv" id="m-elig">{{ "{:,}".format(m.eligible) }}</div><div class="mh">بريد + أساس موافقة</div></div>
+  <div class="mon-tile ok"><div class="mt">أُرسلت اليوم</div><div class="mv" id="m-sent">{{ "{:,}".format(m.sent_today) }}</div><div class="mh">من {{ "{:,}".format(m.sent_total) }} إجمالًا</div></div>
+  <div class="mon-tile{{ ' bad' if m.failed_total }}"><div class="mt">تعذّر إرسالها</div><div class="mv" id="m-fail">{{ "{:,}".format(m.failed_total) }}</div><div class="mh">يحتاج مراجعة</div></div>
+  <div class="mon-tile"><div class="mt">ردّت</div><div class="mv">{{ "{:,}".format(m.replies_today) }}</div><div class="mh">اليوم</div></div>
+  <div class="mon-tile"><div class="mt">طلبات عرض سعر</div><div class="mv">{{ "{:,}".format(m.quote_requests_today) }}</div><div class="mh">اليوم</div></div>
+  <div class="mon-tile"><div class="mt">ألغوا الاشتراك</div><div class="mv">{{ "{:,}".format(m.opt_outs_today) }}</div><div class="mh">اليوم</div></div>
+  <div class="mon-tile"><div class="mt">تكلفة الذكاء اليوم</div><div class="mv">${{ m.cost_today_usd }}</div><div class="mh">بحث جوجل في صفحته</div></div>
+</div>
+
+<div class="row" style="gap:14px;flex-wrap:wrap">
+<div class="card" style="flex:1 1 320px"><div class="head2"><h2>حسب النشاط</h2><span class="small muted">أعلى الأنشطة (بريد موثّق)</span></div>
+{% if m.by_activity %}<div class="tablewrap"><table><tr><th>النشاط</th><th>شركات</th><th></th></tr>
+{% for r in m.by_activity %}<tr><td>{{ r.label }}</td><td><b>{{ "{:,}".format(r.count) }}</b></td>
+<td><a class="btn xs ghost" href="/marketing/companies?activity={{ r.label|urlencode }}">الأسماء ←</a></td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا بيانات بعد.</p>{% endif %}</div>
+
+<div class="card" style="flex:1 1 320px"><div class="head2"><h2>حسب المدينة/المنطقة</h2><span class="small muted">أعلى المدن (بريد موثّق)</span></div>
+{% if m.by_city %}<div class="tablewrap"><table><tr><th>المدينة</th><th>شركات</th><th></th></tr>
+{% for r in m.by_city %}<tr><td>{{ r.label }}</td><td><b>{{ "{:,}".format(r.count) }}</b></td>
+<td><a class="btn xs ghost" href="/marketing/companies?city={{ r.label|urlencode }}">الأسماء ←</a></td></tr>{% endfor %}</table></div>
+{% else %}<p class="muted small" style="margin:0">لا بيانات بعد.</p>{% endif %}</div>
+</div>
+
+{% if can_settings %}
+<div class="card"><div class="head2"><h2>تشغيل الوكيل المشرف</h2></div>
+<form method="post" action="/marketing/supervisor/settings">
+<div class="field"><div class="chips">
+  <label><input type="checkbox" name="auto_mode" {{ 'checked' if ap.auto_mode }}> تفعيل التشغيل الذاتي (يفتح الأهلية باستمرار؛ الإرسال يبقى محكومًا بالمحرّك والسقف اليومي)</label>
+  <label><input type="checkbox" name="grant_published_basis" {{ 'checked' if ap.grant_published_basis }}> اعتبار البريد التجاري المنشور أساس تواصل B2B (يزيد المؤهّلين)</label>
+</div></div>
+<div class="row" style="gap:12px;flex-wrap:wrap">
+<div><label>الهدف اليومي (عدد العروض)</label><input type="number" name="daily_target" min="0" value="{{ ap.daily_target }}" style="width:140px"><div class="small muted">يُنفَّذ ضمن السقف اليومي للبريد</div></div>
+</div>
+<p class="small muted">ملاحظة أمانة: تفعيل التشغيل الذاتي وحده لا يبدأ الإرسال — لا بد من تفعيل «المحرّك الرئيسي» ورفع «السقف اليومي للبريد» في <a href="/marketing#settings">إعدادات مركز التسويق</a> وتوثيق نطاق الإرسال في Resend.</p>
+<button class="btn">حفظ</button>
+</form></div>
+{% endif %}
+
+<script>
+(function(){var upd=function(){fetch('/marketing/supervisor/feed.json').then(function(r){return r.json()}).then(function(j){
+  var m=j.m;var set=function(id,v){var e=document.getElementById(id);if(e)e.textContent=(v||0).toLocaleString('en')};
+  set('m-disc',m.discovered_today);set('m-ver',m.verified_email);set('m-elig',m.eligible);
+  set('m-sent',m.sent_today);set('m-fail',m.failed_total);}).catch(function(){})};
+  setInterval(upd,120000);})();
+</script>
+{% endblock %}

@@ -42,6 +42,8 @@ def configure(scheduler) -> None:
     scheduler.add_job(jobs.reminders_tick, "interval", minutes=5, id="reminders", max_instances=1, coalesce=True)
     from . import campaigns
     scheduler.add_job(campaigns.tick, "interval", minutes=1, id="campaigns", max_instances=1, coalesce=True)
+    from . import autopilot
+    scheduler.add_job(autopilot.tick, "interval", minutes=5, id="autopilot", max_instances=1, coalesce=True)
 
 
 def start_background() -> BackgroundScheduler:
