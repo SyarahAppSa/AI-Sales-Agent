@@ -14,3 +14,5 @@
 {% for k, v in (DOC_PERMS or {}).items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}</div></div>
 {% if SECURITY_PERMS %}<div class="field"><label>🛡️ مركز الرقابة والأمن الرقمي (حساسة جدًا — تبدأ مغلقة، تُمنح بحذر)</label><div class="chips">
 {% for k, v in SECURITY_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}</div></div>{% endif %}
+{% if MARKETING_PERMS %}<div class="field"><label>📣 مركز التسويق الذكي (تبدأ مغلقة — تُمنح لمن يدير التسويق)</label><div class="chips">
+{% for k, v in MARKETING_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}</div></div>{% endif %}

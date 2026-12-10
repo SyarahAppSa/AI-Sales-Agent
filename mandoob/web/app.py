@@ -253,6 +253,7 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
                                                       "emerg_unread": emerg, "cm_unread": cm_unread,
                                                       "can_team_report": _can_team_report(s, user), "can_emergency": _can_emerg(user),
                                                       "can_security": _can_security(user), "sec_policy": secp, "sec_unread": sec_unread,
+                                                      "can_marketing": _can_marketing(user),
                                                       # العلامة المائية لكل الحسابات عدا مدير المنصة (المالك)، ما لم تُعطّل من السياسة
                                                       "wm": _watermark(user) if show_wm else "",
                                                       "voice_on": settings.voice_calls_enabled,
@@ -286,6 +287,13 @@ def _can_security(user) -> bool:
         return False
     from .. import security as SEC
     return SEC.can_security_perm(user, "security_center")
+
+
+def _can_marketing(user) -> bool:
+    if user is None:
+        return False
+    from ..permissions import can as _can
+    return _can(user, "marketing_center")
 
 
 def _sec_policy_flags(s, user) -> dict:
@@ -749,6 +757,54 @@ async def security_enrich(request: Request, s=Depends(get_db, scope="function"))
         ls.screen = (form.get("screen") or "")[:40]
         ls.tz = (form.get("tz") or "")[:60]
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- مركز التسويق الذكي (AI Marketing Center)
+
+def require_marketing(user: User = Depends(current_user)) -> User:
+    from ..permissions import can as _can
+    if not _can(user, "marketing_center"):
+        raise HTTPException(403, "مركز التسويق الذكي لمن يملك صلاحية التسويق فقط")
+    return user
+
+
+@app.get("/marketing", response_class=HTMLResponse)
+def marketing_page(request: Request, seg: str = "", page: int = 1,
+                   user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import marketing as MK
+    from ..permissions import can as _can
+    rows, total = MK.intelligence(s, seg, page=max(1, page), per=50)
+    pages = max(1, (total + 49) // 50)
+    return render(request, "marketing.html", user, s, ov=MK.overview(s), segcounts=MK.segment_counts(s),
+                  SEGMENTS=MK.SEGMENTS, SEGMENT_ORDER=MK.SEGMENT_ORDER, rows=rows, total=total,
+                  seg=seg, page=max(1, page), pages=pages, settings=MK.settings(s),
+                  can_settings=_can(user, "manage_marketing_settings"))
+
+
+@app.post("/marketing/settings")
+async def marketing_settings(request: Request, user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import marketing as MK
+    from ..permissions import can as _can
+    if not _can(user, "manage_marketing_settings"):
+        raise HTTPException(403, "لا تملك صلاحية إعدادات التسويق")
+    form = await request.form()
+    def _num(k, default, cast):
+        try:
+            return cast(form.get(k))
+        except (TypeError, ValueError):
+            return default
+    cur = MK.settings(s)
+    patch = {"master_on": form.get("master_on") == "on",
+             "require_explicit_consent": form.get("require_explicit_consent") == "on",
+             "ai_daily_cap_usd": max(0.0, _num("ai_daily_cap_usd", cur["ai_daily_cap_usd"], float)),
+             "email_daily_cap": max(0, _num("email_daily_cap", cur["email_daily_cap"], int)),
+             "holdout_pct": min(50, max(0, _num("holdout_pct", cur["holdout_pct"], int)))}
+    MK.set_settings(s, patch, by=user.name)
+    from ..auth import audit
+    audit(s, user, "marketing_settings", user, master_on=patch["master_on"], email_cap=patch["email_daily_cap"],
+          ai_cap=patch["ai_daily_cap_usd"])
+    flash(request, "حُفظت إعدادات مركز التسويق.")
+    return back("/marketing#settings")
 
 
 @app.get("/healthz")
@@ -3806,9 +3862,9 @@ def weekly_report_page(request: Request, day: str = "", user: User = Depends(req
 
 def _perm_form(form) -> tuple[str, str, dict]:
     from ..docs import doc_perms
-    from ..permissions import ACTION_PERMS, DATA_PERMS, PROFILES, SECURITY_PERMS
-    # صلاحيات العقود والعروض والأمن مستقلة عن إعداد المبيعات: تُقرأ دائمًا من النموذج (تبدأ مغلقة)
-    indep = {k: form.get(k) == "on" for k in list(doc_perms()) + list(SECURITY_PERMS)}
+    from ..permissions import ACTION_PERMS, DATA_PERMS, MARKETING_PERMS, PROFILES, SECURITY_PERMS
+    # صلاحيات العقود والعروض والأمن والتسويق مستقلة عن إعداد المبيعات: تُقرأ دائمًا من النموذج (تبدأ مغلقة)
+    indep = {k: form.get(k) == "on" for k in list(doc_perms()) + list(SECURITY_PERMS) + list(MARKETING_PERMS)}
     profile = form.get("profile") or "sales_rep"
     if profile in PROFILES and profile != "custom" and not form.get("customize"):
         return profile, PROFILES[profile]["scope"], {**dict(PROFILES[profile]["perms"]), **indep}
@@ -3826,10 +3882,11 @@ def staff_page(request: Request, user: User = Depends(require_manager), s=Depend
     counts = {u.id: s.scalar(select(func.count(Company.id)).where(Company.owner_id == u.id)) or 0 for u in users}
     audit_rows = list(s.scalars(select(AuditLog).where(AuditLog.action != "login").order_by(AuditLog.id.desc()).limit(60)))
     from ..auth import mail_ready
-    from ..permissions import SECURITY_PERMS
+    from ..permissions import MARKETING_PERMS, SECURITY_PERMS
     return render(request, "staff.html", user, s, users=users, counts=counts, audit_rows=audit_rows, describe=describe,
                   PROFILES=PROFILES, SCOPES=SCOPES, DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
                   DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(), SECURITY_PERMS=SECURITY_PERMS,
+                  MARKETING_PERMS=MARKETING_PERMS,
                   portal_link=settings.public_base_url.rstrip("/") + "/portal/login", mail_ok=mail_ready(s))
 
 
@@ -3871,12 +3928,13 @@ def staff_edit(uid: int, request: Request, q: str = "", user: User = Depends(req
     colleagues = list(s.scalars(select(User).where(User.active.is_(True), User.id != uid).order_by(User.name)))
     audit_rows = list(s.scalars(select(AuditLog).where(AuditLog.target_user_id == uid).order_by(AuditLog.id.desc()).limit(40)))
     open_tasks = s.scalar(select(func.count(Task.id)).where(Task.owner_id == uid, Task.status == "open")) or 0
-    from ..permissions import SECURITY_PERMS
+    from ..permissions import MARKETING_PERMS, SECURITY_PERMS
     from .. import security as SEC
     return render(request, "staff_edit.html", user, s, u=u, assigned=assigned, found=found, q=q, colleagues=colleagues,
                   audit_rows=audit_rows, open_tasks=open_tasks, PROFILES=PROFILES, SCOPES=SCOPES,
                   DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
                   DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(), SECURITY_PERMS=SECURITY_PERMS,
+                  MARKETING_PERMS=MARKETING_PERMS,
                   sec_devices=SEC.devices_of(s, uid), sec_sessions=[x for x in SEC.active_sessions(s) if x["user_id"] == uid])
 
 

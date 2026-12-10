@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% block title %}مركز التسويق الذكي — المندوب الذكي لسيارة اب{% endblock %}{% block content %}
+<div class="dash-head"><div><h1>مركز التسويق الذكي</h1>
+<div class="date">محرّك إعادة تنشيط قاعدة الشركات (B2B): ذكاء تجاري حتمي، تقسيم، تقييم، وأهلية تواصل مُمتثِلة. الحسابات والتقسيم بالبرمجة التقليدية؛ لا تُرسَل بيانات لأي مزوّد.</div></div></div>
+
+{% if not ov.engine_on %}
+<div class="card" style="border-inline-start:4px solid var(--warn);background:var(--warn-soft)">
+<b>المحرّك موقوف — وضع العرض والتحليل فقط</b>
+<p class="small" style="margin:6px 0 0">لا يُرسَل أي بريد، ولا يُصرَف أي مبلغ على الذكاء الاصطناعي، ولا يُنشأ أي عرض آليًا. هذه المرحلة الأولى تعرض من هم عملاؤك المؤهّلون ولماذا. التفعيل والإرسال يبدآن لاحقًا بعد: (١) التقاط موافقات تواصل صريحة، (٢) تجهيز نطاق بريد تسويقي مستقل بسمعة سليمة (SPF/DKIM/DMARC)، (٣) اعتمادك أنت.</p>
+</div>
+{% endif %}
+
+<div class="mon-grid sec-tiles">
+  <div class="mon-tile"><div class="mt">إجمالي الشركات</div><div class="mv">{{ "{:,}".format(ov.total) }}</div><div class="mh">غير التجريبية</div></div>
+  <div class="mon-tile"><div class="mt">عملاء حاليون</div><div class="mv">{{ "{:,}".format(ov.existing) }}</div><div class="mh">خارج حملات الاكتساب</div></div>
+  <div class="mon-tile{{ ' ok' if ov.contactable_pool }}"><div class="mt">مجمّع قابل للتواصل</div><div class="mv">{{ "{:,}".format(ov.contactable_pool) }}</div><div class="mh">له بريد · غير عميل · غير موقوف</div></div>
+  <div class="mon-tile"><div class="mt">عروض أُرسلت</div><div class="mv">{{ "{:,}".format(ov.offers_sent) }}</div><div class="mh">تاريخيًا</div></div>
+  <div class="mon-tile{{ ' ok' if ov.won }}"><div class="mt">صفقات فائزة</div><div class="mv">{{ "{:,}".format(ov.won) }}</div><div class="mh">محوّلة</div></div>
+  <div class="mon-tile{{ ' bad' if ov.dnc }}"><div class="mt">موقوف التواصل</div><div class="mv">{{ "{:,}".format(ov.dnc) }}</div><div class="mh">يُستبعد دائمًا</div></div>
+</div>
+
+<div class="card"><div class="head2"><h2>توزيع الشرائح</h2><span class="small muted">تصنيف حتمي بقواعد صريحة على حالة كل منشأة</span></div>
+<div class="tablewrap"><table><tr><th>الشريحة</th><th>العدد</th><th>النسبة</th><th></th></tr>
+{% for k in SEGMENT_ORDER %}{% set n = segcounts.get(k, 0) %}<tr>
+<td><a href="/marketing?seg={{ k }}">{{ SEGMENTS[k] }}</a></td>
+<td><b>{{ "{:,}".format(n) }}</b></td>
+<td class="small muted">{{ '%.1f'|format(100 * n / ov.total) if ov.total else '0' }}٪</td>
+<td style="width:40%"><div style="background:var(--line);border-radius:6px;height:8px;overflow:hidden"><div style="height:8px;background:var(--brand);width:{{ (100 * n / ov.total) if ov.total else 0 }}%"></div></div></td></tr>{% endfor %}</table></div></div>
+
+<div class="card"><div class="head2"><h2>الذكاء التجاري — تقييم الشركات</h2><span class="small muted">{{ "{:,}".format(total) }} منشأة{% if seg %} · شريحة: {{ SEGMENTS.get(seg, seg) }}{% endif %}</span></div>
+<form method="get" action="/marketing" class="row" style="gap:8px;margin-bottom:10px">
+  <select name="seg"><option value="">كل الشرائح</option>{% for k in SEGMENT_ORDER %}<option value="{{ k }}" {{ 'selected' if seg == k }}>{{ SEGMENTS[k] }}</option>{% endfor %}</select>
+  <button class="btn sm">تصفية</button>{% if seg %}<a class="btn sm ghost" href="/marketing">إلغاء</a>{% endif %}
+</form>
+{% if rows %}<div class="tablewrap"><table><tr><th>المنشأة</th><th>الشريحة</th><th>التقييم</th><th>آخر نشاط</th><th>الأهلية التسويقية</th><th>لماذا هذا التقييم؟</th></tr>
+{% for r in rows %}<tr>
+<td translate="no"><b>{{ r.name }}</b><div class="small muted">{{ r.city or '' }}{% if r.activity %} · {{ r.activity }}{% endif %}</div></td>
+<td class="small">{{ r.segment_ar }}</td>
+<td><span class="sevb {{ 'critical' if r.band == 'high' else ('high' if r.band == 'medium' else 'low') }}">{{ r.score }}</span></td>
+<td class="small">{{ fmt(r.last) if r.last else '—' }}</td>
+<td class="small">{% if not r.has_email %}<span class="pill sm">لا بريد</span>{% elif r.consent == 'granted' %}<span class="pill ok sm">موافقة</span>{% elif r.consent == 'denied' %}<span class="pill err sm">مسحوبة</span>{% else %}<span class="pill warn sm">بلا أساس تواصل</span>{% endif %}</td>
+<td class="small muted">{{ r.factors|join('، ') }}</td></tr>{% endfor %}</table></div>
+{% if pages > 1 %}<div class="row" style="gap:8px;margin-top:10px;align-items:center">
+  {% if page > 1 %}<a class="btn sm ghost" href="/marketing?seg={{ seg }}&page={{ page - 1 }}">السابق</a>{% endif %}
+  <span class="small muted">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn sm ghost" href="/marketing?seg={{ seg }}&page={{ page + 1 }}">التالي</a>{% endif %}
+</div>{% endif %}
+{% else %}<p class="muted small" style="margin:0">لا توجد شركات مطابقة.</p>{% endif %}</div>
+
+{% if can_settings %}
+<div class="card" id="settings"><div class="head2"><h2>إعدادات المحرّك</h2><span class="small muted">تبدأ آمنة — التفعيل والإرسال بيدك</span></div>
+<form method="post" action="/marketing/settings">
+<div class="field"><div class="chips">
+<label><input type="checkbox" name="master_on" {{ 'checked' if settings.master_on }}> تفعيل المحرّك الرئيسي (يبقى بلا إرسال ما لم يُرفع السقف اليومي)</label>
+<label><input type="checkbox" name="require_explicit_consent" {{ 'checked' if settings.require_explicit_consent }}> اشتراط أساس تواصل/موافقة صريحة قبل أي إرسال (موصى به)</label>
+</div></div>
+<div class="row" style="gap:12px;flex-wrap:wrap">
+<div><label>سقف الذكاء الاصطناعي اليومي ($)</label><input type="number" name="ai_daily_cap_usd" step="0.5" min="0" value="{{ settings.ai_daily_cap_usd }}" style="width:120px"></div>
+<div><label>السقف اليومي للبريد التسويقي</label><input type="number" name="email_daily_cap" min="0" value="{{ settings.email_daily_cap }}" style="width:140px"><div class="small muted">٠ = لا إرسال</div></div>
+<div><label>المجموعة الضابطة (Holdout %)</label><input type="number" name="holdout_pct" min="0" max="50" value="{{ settings.holdout_pct }}" style="width:120px"><div class="small muted">لقياس الأثر الإضافي</div></div>
+</div>
+<p class="small muted" style="margin-top:8px">ملاحظة أمانة: رفع سقف البريد فوق صفر لا يبدأ الإرسال فعليًا في هذه المرحلة — منطق الإرسال والمحتوى الذكي والعروض والروابط السحرية تأتي في مراحل لاحقة بعد اعتماد الموافقات والنطاق.</p>
+<button class="btn">حفظ الإعدادات</button>
+</form></div>
+{% endif %}
+{% endblock %}

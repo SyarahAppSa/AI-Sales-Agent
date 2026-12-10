@@ -32,6 +32,14 @@ SECURITY_PERMS = {
     "manage_security_policy": "إدارة السياسات الأمنية والاستثناءات",
 }
 
+# صلاحيات مركز التسويق الذكي (AI Marketing Center) — منفصلة عن الإدارة المالية. تبدأ مغلقة.
+MARKETING_PERMS = {
+    "marketing_center": "مشاهدة مركز التسويق الذكي",
+    "manage_marketing_campaigns": "إنشاء/إيقاف حملات التسويق",
+    "launch_marketing_sends": "إطلاق الإرسال التسويقي الفعلي",
+    "manage_marketing_settings": "إدارة إعدادات المحرّك والميزانية والموافقات",
+}
+
 PROFILES = {
     "sales_rep": {"label": "مندوب مبيعات", "scope": "own",
                   "perms": {"see_phone": True, "see_email": True, "see_offers": True, "see_replies": True,
