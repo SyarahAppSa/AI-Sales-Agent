@@ -218,14 +218,53 @@ _FONT = "'Segoe UI','Dubai',Tahoma,Arial,sans-serif"
 # هوية سيارة آب: بنفسجي غامق متدرّج + لمسة سماوية + لافندر فاتح
 _BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك"
 _SITE = "syarahapp.sa"
+# عناصر قابلة للتعديل: عرض المناسبة + التواصل عبر واتساب والرقم الموحّد
+PROMO_ON = True
+PROMO_TEXT = "🎉 خصم ٥٠٪ بمناسبة العام الجديد 2027"
+WA_NUMBER = "9668003030305"       # رقم واتساب (الموحّد) بصيغة دولية لرابط wa.me
+UNIFIED_NUMBER = "8003030305"     # الرقم الموحّد للعرض والاتصال
+INFO_EMAIL = "info@syarahapp.sa"  # بريد المعلومات — يظهر في كل رسالة
+
+
+def _promo_html() -> str:
+    if not (PROMO_ON and PROMO_TEXT.strip()):
+        return ""
+    return (f"<div style=\"text-align:center;margin:0 0 22px;\">"
+            f"<span style=\"display:inline-block;background:#7c3aed;"
+            f"background-image:linear-gradient(90deg,#7c3aed,#22d3ee);color:#ffffff;font-weight:800;"
+            f"font-size:15px;padding:11px 22px;border-radius:999px;letter-spacing:.3px;\">"
+            f"{_html.escape(PROMO_TEXT)}</span></div>")
+
+
+def _contact_html() -> str:
+    wa = (f"<a href=\"https://wa.me/{WA_NUMBER}\" style=\"display:inline-block;background:#25d366;"
+          f"color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:700;"
+          f"font-size:15px;\">💬 تواصل معنا عبر واتساب</a>") if WA_NUMBER else ""
+    num = (f"<div style=\"margin-top:12px;color:#4b3f63;font-size:14px;\">الرقم الموحّد: "
+           f"<a href=\"tel:{UNIFIED_NUMBER}\" style=\"color:#7c3aed;font-weight:800;text-decoration:none;\">"
+           f"{UNIFIED_NUMBER}</a></div>") if UNIFIED_NUMBER else ""
+    info = (f"<div style=\"margin-top:6px;color:#4b3f63;font-size:14px;\">للمعلومات: "
+            f"<a href=\"mailto:{INFO_EMAIL}\" style=\"color:#7c3aed;font-weight:700;text-decoration:none;\">"
+            f"{INFO_EMAIL}</a></div>") if INFO_EMAIL else ""
+    if not (wa or num or info):
+        return ""
+    return (f"<div style=\"margin-top:26px;padding-top:20px;border-top:1px solid #ece6f6;text-align:center;\">"
+            f"{wa}{num}{info}</div>")
 
 
 def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str) -> str:
     """قالب بريد بهوية «سيارة آب» (بنفسجي متدرّج، شعار، لمسة سماوية، بطاقة فاتحة أنيقة).
     بنية جداول متوافقة مع عملاء البريد، RTL."""
-    paras = "".join(
-        f"<p style=\"margin:0 0 15px;\">{_html.escape(p).replace(chr(10), '<br>')}</p>"
-        for p in (body or "").split("\n\n") if p.strip())
+    blocks = [p for p in (body or "").split("\n\n") if p.strip()]
+    parts = []
+    for i, p in enumerate(blocks):
+        esc = _html.escape(p).replace(chr(10), "<br>")
+        if i == 0:                     # أول فقرة = عنوان تشويقي بارز بلون الهوية
+            parts.append(f"<div style=\"font-size:22px;font-weight:800;color:#4c1d95;line-height:1.6;"
+                         f"margin:0 0 16px;\">{esc}</div>")
+        else:
+            parts.append(f"<p style=\"margin:0 0 15px;\">{esc}</p>")
+    paras = "".join(parts)
     sig_block = ""
     if (signature_html or "").strip():
         sig_block = (f"<div style=\"margin-top:26px;padding-top:18px;border-top:1px solid #ece6f6;"
@@ -249,9 +288,9 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         # لمسة سماوية رفيعة
         f"<tr><td style=\"height:3px;background:#22d3ee;background-image:linear-gradient(90deg,#22d3ee,#7c3aed);"
         f"line-height:3px;font-size:0;\">&nbsp;</td></tr>"
-        # المتن
+        # المتن — شارة المناسبة، العنوان والنص، الصورة، التوقيع، ثم التواصل (واتساب/الموحّد/info)
         f"<tr><td style=\"padding:30px;color:#2a2140;font-size:15px;line-height:2;text-align:right;\">"
-        f"{paras}{img_html}{sig_block}</td></tr>"
+        f"{_promo_html()}{paras}{img_html}{sig_block}{_contact_html()}</td></tr>"
         # التذييل
         f"<tr><td style=\"background:#faf8fe;padding:20px 30px;text-align:right;color:#8c7fa6;"
         f"font-size:12px;line-height:1.9;border-top:1px solid #ece6f6;\">"
