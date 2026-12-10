@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import html as _html
 import re
 
 from sqlalchemy import func, select
@@ -20,7 +21,7 @@ from .mail import get_provider
 from .mail.base import OutgoingEmail
 from .models import (Attachment, Company, Contact, MailAccount, MarketingCampaign,
                      MarketingSend, User)
-from .outreach import OPT_OUT_LINE, active_account, is_suppressed, render_html
+from .outreach import OPT_OUT_LINE, active_account, is_suppressed
 from .timeutil import now_utc
 
 MAX_RECIPIENTS = 1000        # الحد الأقصى للمستلمين في الحملة الواحدة
@@ -212,22 +213,59 @@ def _apply_placeholders(text: str, company_name: str) -> str:
     return (text or "").replace("{الشركة}", company_name).replace("{company}", company_name)
 
 
+# خط عربي رسمي آمن عبر عملاء البريد (Segoe UI/Tahoma متوفّران على ويندوز وأبل)
+_FONT = "'Segoe UI','Dubai',Tahoma,Arial,sans-serif"
+_BRAND_SUB = "سيارة آب — خدمات الأعمال"
+
+
+def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str) -> str:
+    """قالب بريد رسمي أنيق (بنية جداول متوافقة مع عملاء البريد، RTL، بطاقة بترويسة وتذييل)."""
+    paras = "".join(
+        f"<p style=\"margin:0 0 14px;\">{_html.escape(p).replace(chr(10), '<br>')}</p>"
+        for p in (body or "").split("\n\n") if p.strip())
+    sig_block = ""
+    if (signature_html or "").strip():
+        sig_block = (f"<div style=\"margin-top:24px;padding-top:16px;border-top:1px solid #eef1f4;"
+                     f"color:#334155;font-size:14px;line-height:1.9;\">{signature_html}</div>")
+    return (
+        f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:#eef1f4;\">"
+        f"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
+        f"style=\"background:#eef1f4;padding:24px 12px;\"><tr><td align=\"center\">"
+        f"<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" "
+        f"style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid #e5e7eb;"
+        f"border-radius:16px;overflow:hidden;font-family:{_FONT};\">"
+        # الترويسة
+        f"<tr><td style=\"background:#0f2744;padding:22px 28px;text-align:right;\">"
+        f"<div style=\"color:#ffffff;font-size:20px;font-weight:700;letter-spacing:.2px;\">{_html.escape(brand)}</div>"
+        f"<div style=\"color:#9fb3c8;font-size:12px;margin-top:4px;\">{_BRAND_SUB}</div></td></tr>"
+        f"<tr><td style=\"height:3px;background:#0ea5e9;line-height:3px;font-size:0;\">&nbsp;</td></tr>"
+        # المتن
+        f"<tr><td style=\"padding:28px;color:#1f2937;font-size:15px;line-height:2;text-align:right;\">"
+        f"{paras}{img_html}{sig_block}</td></tr>"
+        # التذييل
+        f"<tr><td style=\"background:#f7f9fb;padding:18px 28px;text-align:right;color:#8a97a6;"
+        f"font-size:12px;line-height:1.9;border-top:1px solid #eef1f4;\">{OPT_OUT_LINE}<br>"
+        f"لإلغاء الاشتراك في الرسائل التسويقية "
+        f"<a href=\"{unsub_url}\" style=\"color:#0ea5e9;text-decoration:underline;\">اضغط هنا</a>.</td></tr>"
+        f"</table>"
+        f"<div style=\"color:#aab4bf;font-size:11px;margin-top:14px;font-family:Tahoma,Arial,sans-serif;\">"
+        f"© سيارة آب</div>"
+        f"</td></tr></table></div>")
+
+
 def render_message(campaign: MarketingCampaign, send: MarketingSend, account: MailAccount) -> tuple[str, str, str]:
     base = settings.public_base_url.rstrip("/")
     unsub_url = f"{base}/u/{unsub_token(send)}"
     subject = _apply_placeholders(campaign.subject or campaign.name, send.company_name)
     body = _apply_placeholders(campaign.body, send.company_name)
     sig = account.signature_html or ""
+    brand = account.sender_name or "سيارة آب"
     img_html = ""
     if campaign.image_mode == "inline" and campaign.image_attachment_id:
-        img_html = (f"<p style='margin:14px 0'><img src='{base}/campaign-image/{campaign.image_attachment_id}' "
-                    f"alt='' style='max-width:100%;height:auto;border-radius:10px'></p>")
-    html_body = render_html(body, sig)
-    # نحقن الصورة قبل التذييل، ونضيف سطر إلغاء الاشتراك
-    html_body = html_body.replace("<div style='margin-top:18px'>", img_html + "<div style='margin-top:18px'>", 1)
-    unsub_html = (f"<p style='margin-top:10px;font-size:12px;color:#6b7280'>لإلغاء الاشتراك في الرسائل "
-                  f"التسويقية <a href='{unsub_url}' style='color:#6b7280'>اضغط هنا</a>.</p>")
-    html_body = html_body.replace("</div>", unsub_html + "</div>", 1) if unsub_html not in html_body else html_body
+        img_html = (f"<div style=\"margin:18px 0;\"><img src=\"{base}/campaign-image/{campaign.image_attachment_id}\" "
+                    f"alt=\"\" style=\"display:block;max-width:100%;height:auto;border-radius:12px;"
+                    f"border:1px solid #eef1f4;\"></div>")
+    html_body = render_campaign_html(body, sig, brand, img_html, unsub_url)
     # النص الصريح
     sig_text = re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", sig)).strip()
     text = f"{body}\n\n{sig_text}\n\n{OPT_OUT_LINE}\nلإلغاء الاشتراك: {unsub_url}"
