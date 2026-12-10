@@ -3,6 +3,21 @@
 <div class="date">اختر حتى {{ "{:,}".format(max_recipients) }} شركة مؤهّلة ثم أنشئ حملة. الشركات غير المؤهّلة تظهر مع سبب الاستبعاد ويتعذّر تحديدها.</div></div>
 <div><a class="btn ghost" href="/marketing">← مركز التسويق</a></div></div>
 
+{% if can_manage %}
+<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;background:var(--brand-soft, #f3effb)">
+  <div><b>تجهيز الإيميل وتجربته أولًا</b><div class="small muted">جهّز العنوان والصورة (أو صورة فقط) وجرّبه على بريدك قبل اختيار أي شركة، ثم تابع لاختيار الشركات بنفس التصميم.</div></div>
+  {% if draft_camp %}
+  <a class="btn" href="/marketing/campaign/{{ draft_camp.id }}">متابعة تجهيز المسودّة: {{ draft_camp.name }} ←</a>
+  {% else %}
+  <form method="post" action="/marketing/campaign/draft"><button class="btn">✉️ تجهيز الإيميل وتجربته</button></form>
+  {% endif %}
+</div>
+{% endif %}
+
+{% if draft_camp %}<div class="card" style="border-inline-start:4px solid var(--brand);background:var(--brand-soft,#f3effb)">
+<b>أنت تضيف شركات إلى المسودّة: «{{ draft_camp.name }}»</b> — نفس العنوان والصورة اللذين جهّزتهما، دون رفع الصورة من جديد.
+<span class="small muted">المستلمون الحاليون في المسودّة: {{ draft_camp.total }}</span></div>{% endif %}
+
 <div class="mon-grid sec-tiles">
   <div class="mon-tile"><div class="mt">شركات لديها بريد</div><div class="mv">{{ "{:,}".format(with_email_total) }}</div><div class="mh">موثّق</div></div>
   <div class="mon-tile"><div class="mt">في نتائج البحث</div><div class="mv">{{ "{:,}".format(total) }}</div><div class="mh">بعد الفلاتر</div></div>
@@ -10,6 +25,7 @@
 </div>
 
 <div class="card"><form method="get" action="/marketing/companies" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+  {% if draft_camp %}<input type="hidden" name="draft" value="{{ draft_camp.id }}">{% endif %}
   <div><label>بحث بالاسم أو البريد</label><input name="q" value="{{ q }}" placeholder="اسم الشركة أو النطاق"></div>
   <div><label>النشاط</label><input name="activity" value="{{ activity }}" placeholder="مثل: نقل"></div>
   <div><label>المدينة</label><input name="city" value="{{ city }}" placeholder="مثل: الرياض"></div>
@@ -23,10 +39,11 @@
   <input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="activity" value="{{ activity }}">
   <input type="hidden" name="city" value="{{ city }}"><input type="hidden" name="seg" value="{{ seg }}">
   <input type="hidden" name="no_prior" value="{{ no_prior }}">
+  {% if draft_camp %}<input type="hidden" name="draft" value="{{ draft_camp.id }}">{% endif %}
   <div class="card" style="position:sticky;top:64px;z-index:5;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
     <label style="flex:0 0 auto;font-weight:700"><input type="checkbox" name="select_all" id="selectall" value="on"> تحديد حتى {{ "{:,}".format(max_recipients) }} شركة من كل نتائج البحث</label>
-    <input name="name" placeholder="اسم الحملة (داخلي)" style="flex:1 1 220px" required>
-    <button class="btn" type="submit">إنشاء حملة للمحدّدين ←</button>
+    {% if not draft_camp %}<input name="name" placeholder="اسم الحملة (داخلي)" style="flex:1 1 220px" required>{% endif %}
+    <button class="btn" type="submit">{{ 'إضافة المحدّدين للمسودّة ←' if draft_camp else 'إنشاء حملة للمحدّدين ←' }}</button>
     <span class="small muted" id="selnote">المحدّدون في هذه الصفحة فقط ما لم تختر «تحديد الكل».</span>
   </div>
 {% endif %}
@@ -44,7 +61,7 @@
   <td class="small">{% if r.eligible %}<span class="pill ok sm">مؤهّل</span>{% else %}<span class="pill warn sm">{{ r.reason }}</span>{% endif %}</td></tr>{% endfor %}
 </table></div>
 {% if pages > 1 %}<div class="row" style="gap:8px;margin-top:10px;align-items:center">
-  {% set qs = 'q=' ~ q ~ '&activity=' ~ activity ~ '&city=' ~ city ~ '&seg=' ~ seg ~ '&no_prior=' ~ no_prior %}
+  {% set qs = 'q=' ~ q ~ '&activity=' ~ activity ~ '&city=' ~ city ~ '&seg=' ~ seg ~ '&no_prior=' ~ no_prior ~ ('&draft=' ~ draft_camp.id if draft_camp else '') %}
   {% if page > 1 %}<a class="btn sm ghost" href="/marketing/companies?{{ qs }}&page={{ page - 1 }}">السابق</a>{% endif %}
   <span class="small muted">صفحة {{ page }} من {{ pages }}</span>
   {% if page < pages %}<a class="btn sm ghost" href="/marketing/companies?{{ qs }}&page={{ page + 1 }}">التالي</a>{% endif %}

@@ -869,18 +869,24 @@ def _mk_filters(q: str, activity: str, city: str, seg: str, no_prior: str) -> di
 
 @app.get("/marketing/companies", response_class=HTMLResponse)
 def marketing_companies(request: Request, q: str = "", activity: str = "", city: str = "", seg: str = "",
-                        no_prior: str = "", page: int = 1, user: User = Depends(require_marketing),
+                        no_prior: str = "", page: int = 1, draft: str = "", user: User = Depends(require_marketing),
                         s=Depends(get_db, scope="function")):
     from .. import campaigns as CM
+    from ..models import MarketingCampaign
     f = _mk_filters(q, activity, city, seg, no_prior)
     rows, total, stat = CM.browse(s, q=f["q"], activity=f["activity"], city=f["city"], seg=f["seg"],
                                   no_prior_offer=f["no_prior_offer"], page=max(1, page), per=50)
     pages = max(1, (total + 49) // 50)
+    draft_camp = None
+    if draft and str(draft).isdigit():
+        dc = s.get(MarketingCampaign, int(draft))
+        if dc is not None and dc.status == "draft":
+            draft_camp = dc
     from ..permissions import can as _can
     return render(request, "marketing_companies.html", user, s, rows=rows, total=total, stat=stat,
                   with_email_total=CM.with_email_total(s), SEGMENTS=MK_SEGMENTS(), seg=seg, q=q,
                   activity=activity, city=city, no_prior=("on" if f["no_prior_offer"] else ""),
-                  page=max(1, page), pages=pages, max_recipients=CM.MAX_RECIPIENTS,
+                  page=max(1, page), pages=pages, max_recipients=CM.MAX_RECIPIENTS, draft_camp=draft_camp,
                   can_manage=_can(user, "manage_marketing_campaigns"))
 
 
@@ -889,11 +895,24 @@ def MK_SEGMENTS():
     return MK.SEGMENTS
 
 
+@app.post("/marketing/campaign/draft")
+async def marketing_campaign_draft(request: Request, user: User = Depends(require_marketing),
+                                   s=Depends(get_db, scope="function")):
+    """تجهيز إيميل وتجربته قبل اختيار أي شركة: ينشئ مسودّة فارغة ويذهب إلى محرّرها."""
+    _mk_need(user, "manage_marketing_campaigns")
+    from .. import campaigns as CM
+    form = await request.form()
+    name = (form.get("name") or "عرض بريدي (مسودة)").strip()
+    camp = CM.create_campaign(s, user, name, [])
+    return back(f"/marketing/campaign/{camp.id}")
+
+
 @app.post("/marketing/campaign/new")
 async def marketing_campaign_new(request: Request, user: User = Depends(require_marketing),
                                  s=Depends(get_db, scope="function")):
     _mk_need(user, "manage_marketing_campaigns")
     from .. import campaigns as CM
+    from ..models import MarketingCampaign
     form = await request.form()
     name = (form.get("name") or "حملة بريدية").strip()
     select_all = form.get("select_all") in ("on", "1", "true")
@@ -903,7 +922,17 @@ async def marketing_campaign_new(request: Request, user: User = Depends(require_
     ids = CM.resolve_ids(s, ids=picks, select_all=select_all, filters=f, limit=CM.MAX_RECIPIENTS)
     if not ids:
         flash(request, "لم تُحدَّد أي شركة مؤهّلة.", "warn")
-        return back("/marketing/companies")
+        return back("/marketing/companies" + (f"?draft={form.get('draft')}" if form.get("draft") else ""))
+    # إضافة المحدّدين إلى مسودّة قائمة (نفس العرض/الصورة) أو إنشاء حملة جديدة
+    draft_id = form.get("draft")
+    if draft_id and str(draft_id).isdigit():
+        camp = s.get(MarketingCampaign, int(draft_id))
+        if camp is not None and camp.status == "draft":
+            n = CM.attach_recipients(s, camp, ids)
+            from ..auth import audit
+            audit(s, user, "marketing_campaign_attach", user, campaign=camp.id, added=n, total=camp.total)
+            flash(request, f"أُضيفت {n} شركة إلى المسودّة.")
+            return back(f"/marketing/campaign/{camp.id}")
     camp = CM.create_campaign(s, user, name, ids)
     from ..auth import audit
     audit(s, user, "marketing_campaign_new", user, campaign=camp.id, selected=len(ids), eligible=camp.total)

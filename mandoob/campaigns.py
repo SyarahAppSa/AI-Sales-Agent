@@ -138,18 +138,48 @@ def preview(s, ids: list[int]) -> dict:
 # ---------------------------------------------------------------- إنشاء الحملة (مسودّة + مستلمون)
 
 def create_campaign(s, user: User, name: str, ids: list[int], *, subject: str = "", body: str = "") -> MarketingCampaign:
+    """ينشئ مسودّة حملة. يقبل قائمة فارغة لتجهيز العرض وتجربته قبل اختيار أي شركة."""
     pv = preview(s, ids)
     acct = preferred_account(s)
     camp = MarketingCampaign(name=name[:200] or "حملة بريدية", status="draft", subject=subject[:300], body=body,
                              created_by=user.id, created_by_name=user.name,
                              mail_account_id=(acct.id if acct else None),
-                             build_summary={k: pv[k] for k in ("selected", "eligible", "excluded", "dedup_removed", "reasons")},
+                             build_summary={**{k: pv[k] for k in ("selected", "eligible", "excluded", "dedup_removed", "reasons")},
+                                            "tests": []},
                              total=pv["eligible"])
     s.add(camp)
     s.flush()
     for cid, cname, email in pv["recipients"]:
         s.add(MarketingSend(campaign_id=camp.id, company_id=cid, company_name=cname[:300], email=email, status="queued"))
     return camp
+
+
+def attach_recipients(s, camp: MarketingCampaign, ids: list[int]) -> int:
+    """يضيف شركات مختارة إلى مسودّة قائمة (يعيد استخدام نفس العرض/الصورة)، مع إزالة التكرار بالبريد."""
+    if camp.status != "draft":
+        return 0
+    existing = set(s.scalars(select(MarketingSend.email).where(MarketingSend.campaign_id == camp.id)))
+    pv = preview(s, ids)
+    added = 0
+    for cid, cname, email in pv["recipients"]:
+        if email in existing:
+            continue
+        s.add(MarketingSend(campaign_id=camp.id, company_id=cid, company_name=cname[:300], email=email, status="queued"))
+        existing.add(email)
+        added += 1
+    s.flush()
+    camp.total = s.scalar(select(func.count(MarketingSend.id)).where(MarketingSend.campaign_id == camp.id)) or 0
+    bs = dict(camp.build_summary or {})
+    bs["selected"] = (bs.get("selected") or 0) + pv["selected"]
+    bs["eligible"] = camp.total
+    bs["excluded"] = (bs.get("excluded") or 0) + pv["excluded"]
+    bs["dedup_removed"] = (bs.get("dedup_removed") or 0) + pv["dedup_removed"]
+    reasons = dict(bs.get("reasons") or {})
+    for k, v in pv["reasons"].items():
+        reasons[k] = reasons.get(k, 0) + v
+    bs["reasons"] = reasons
+    camp.build_summary = bs
+    return added
 
 
 # ---------------------------------------------------------------- رابط إلغاء الاشتراك (موقّع، بلا تسجيل دخول)
@@ -224,11 +254,23 @@ def test_send(s, campaign: MarketingCampaign, to_email: str) -> tuple[bool, str]
     fake = MarketingSend(campaign_id=campaign.id or 0, company_id=0, company_name="شركة تجريبية", email=to_email)
     subject, text, html_body = render_message(campaign, fake, acct)
     out = _build_email(s, campaign, acct, to_email, "[تجربة] " + subject, text, html_body)
+    err = ""
     try:
         res = get_provider(acct).send(out)
     except Exception as e:  # noqa: BLE001
-        return False, str(e)[:300]
-    return (True, "أُرسلت النسخة التجريبية.") if (res and res.accepted) else (False, (res.detail if res else "تعذّر الإرسال"))
+        res, err = None, str(e)[:300]
+    ok = bool(res and res.accepted)
+    detail = "أُرسلت النسخة التجريبية." if ok else (res.detail if res else err or "تعذّر الإرسال")
+    _log_test(campaign, to_email, ok, detail)       # تُسجَّل ضمن «الرسائل التجريبية» فقط
+    return ok, detail
+
+
+def _log_test(campaign: MarketingCampaign, to_email: str, ok: bool, detail: str) -> None:
+    bs = dict(campaign.build_summary or {})
+    tests = list(bs.get("tests") or [])
+    tests.append({"to": to_email, "at": now_utc().isoformat(), "ok": ok, "detail": detail[:200]})
+    bs["tests"] = tests[-10:]
+    campaign.build_summary = bs
 
 
 def _build_email(s, campaign, acct, to_email, subject, text, html_body) -> OutgoingEmail:
@@ -257,8 +299,10 @@ def launch_blockers(s, campaign: MarketingCampaign) -> list[str]:
         out.append("لا يوجد حساب بريد معتمد.")
     if campaign.total <= 0:
         out.append("لا يوجد مستلمون مؤهّلون في هذه الحملة.")
-    if not (campaign.subject or "").strip() or not (campaign.body or "").strip():
-        out.append("أكمل عنوان الرسالة ونصّها.")
+    if not (campaign.subject or "").strip():
+        out.append("أكمل عنوان الرسالة.")
+    if not (campaign.body or "").strip() and not campaign.image_attachment_id:
+        out.append("أضف نص الرسالة أو صورة للعرض.")
     return out
 
 

@@ -12,6 +12,13 @@
   <div class="mon-tile"><div class="mt">مستبعد</div><div class="mv" id="c-skipped">{{ counts.skipped }}</div><div class="mh">skipped</div></div>
 </div>
 
+{% if camp.status == 'draft' and camp.total == 0 %}
+<div class="card" style="border-inline-start:4px solid var(--brand);background:var(--brand-soft,#f3effb);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+  <div><b>جهّز العرض وجرّبه على بريدك الآن</b><div class="small muted">اكتب العنوان وارفع الصورة (أو صورة فقط)، أرسل تجربة إلى بريدك، وعندما ترضى تابع لاختيار الشركات بنفس التصميم.</div></div>
+  {% if can_manage %}<a class="btn" href="/marketing/companies?draft={{ camp.id }}">متابعة لاختيار الشركات ←</a>{% endif %}
+</div>
+{% endif %}
+
 <div class="card"><div class="head2"><h2>ملخّص الاختيار</h2></div>
 <p class="small">المختار: <b>{{ summary.get('selected', 0) }}</b> · المؤهّل: <b class="ok">{{ summary.get('eligible', 0) }}</b> · المستبعد: <b>{{ summary.get('excluded', 0) }}</b> · مكرّر أُزيل: <b>{{ summary.get('dedup_removed', 0) }}</b></p>
 {% if summary.get('reasons') %}<p class="small muted">أسباب الاستبعاد: {% for why, n in summary['reasons'].items() %}<span class="pill sm">{{ why }}: {{ n }}</span> {% endfor %}</p>{% endif %}</div>
@@ -21,8 +28,8 @@
 <form method="post" action="/marketing/campaign/{{ camp.id }}/edit" enctype="multipart/form-data">
   <div class="field"><label>اسم الحملة (داخلي)</label><input name="name" value="{{ camp.name }}"></div>
   <div class="field"><label>عنوان البريد (Subject)</label><input name="subject" value="{{ camp.subject }}" placeholder="عنوان يراه العميل"></div>
-  <div class="field"><label>نص الرسالة (عربي/إنجليزي) — يمكنك استخدام {{ '{الشركة}' }} لاسم الشركة</label>
-    <textarea name="body" rows="9" placeholder="اكتب الرسالة هنا…">{{ camp.body }}</textarea></div>
+  <div class="field"><label>نص الرسالة (اختياري مع وجود صورة) — يمكنك استخدام {{ '{الشركة}' }} لاسم الشركة</label>
+    <textarea name="body" rows="9" placeholder="اكتب الرسالة هنا… أو اتركها فارغة لإرسال «صورة فقط»">{{ camp.body }}</textarea></div>
   <div class="field"><label>الصورة (اختياري — حتى ٣ ميجابايت)</label><input type="file" name="image" accept="image/*"></div>
   <div class="field"><label>طريقة عرض الصورة</label><div class="chips">
     <label><input type="radio" name="image_mode" value="none" {{ 'checked' if camp.image_mode == 'none' }}> بلا صورة</label>
@@ -42,9 +49,14 @@
 <div style="text-align:center;background:#eef0f3;padding:14px;border-radius:12px;overflow:auto">
   <iframe id="pv" src="/marketing/campaign/{{ camp.id }}/preview" style="width:390px;max-width:100%;height:520px;border:0;background:#fff;border-radius:8px"></iframe></div>
 <form method="post" action="/marketing/campaign/{{ camp.id }}/test" class="row" style="gap:8px;margin-top:10px;align-items:flex-end">
-  <div><label>إرسال نسخة تجريبية إلى</label><input name="to" value="{{ my_email }}" class="ltr"></div>
-  <button class="btn sm">إرسال نسخة تجريبية</button>
-</form></div>
+  <div><label>البريد الإلكتروني للتجربة</label><input name="to" value="{{ my_email }}" class="ltr" placeholder="بريدك"></div>
+  <button class="btn sm">إرسال تجربة</button>
+</form>
+{% set tests = (camp.build_summary or {}).get('tests') %}
+{% if tests %}<details style="margin-top:10px"><summary class="small">الرسائل التجريبية ({{ tests|length }})</summary>
+<table class="small" style="margin-top:6px"><tr><th>إلى</th><th>الحالة</th><th>التفاصيل</th></tr>
+{% for t in tests|reverse %}<tr><td class="ltr" translate="no">{{ t.to }}</td><td>{% if t.ok %}<span class="pill ok sm">نجحت</span>{% else %}<span class="pill err sm">فشلت</span>{% endif %}</td><td class="muted">{{ t.detail }}</td></tr>{% endfor %}</table></details>{% endif %}
+</div>
 {% endif %}
 
 <div class="card"><div class="head2"><h2>الإطلاق</h2></div>

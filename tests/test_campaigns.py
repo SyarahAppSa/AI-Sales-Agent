@@ -221,6 +221,56 @@ def test_companies_page_requires_login():
         assert c.get("/marketing/companies").status_code == 200
 
 
+def test_draft_then_attach_and_imageonly():
+    """تجهيز مسودّة فارغة، صورة فقط (بلا نص)، ثم إضافة الشركات بنفس العرض."""
+    from mandoob.models import Attachment
+    _set_engine(True, 100)
+    with session_scope() as s:
+        camp = CM.create_campaign(s, _owner(s), f"{TAG}-مسودة", [])
+        s.flush()
+        cid = camp.id
+        assert camp.total == 0 and (camp.build_summary or {}).get("tests") == []
+        att = Attachment(title="x", filename="x.png", data=b"img", size_bytes=3, sha256="x", mime_type="image/png")
+        s.add(att)
+        s.flush()
+        camp.subject, camp.body, camp.image_attachment_id, camp.image_mode = "عرض", "", att.id, "inline"
+        b = CM.launch_blockers(s, camp)
+        assert any("مستلم" in x for x in b) and not any("نص" in x or "صورة" in x for x in b)  # صورة فقط تكفي
+        n = CM.attach_recipients(s, camp, [_by(s, "مؤهل-١").id, _by(s, "مؤهل-٢").id])
+        assert n == 2 and camp.total == 2
+        assert CM.launch_blockers(s, camp) == []            # الآن يجوز الإطلاق
+        # إضافة ثانية بنفس الشركات لا تضاعف
+        assert CM.attach_recipients(s, camp, [_by(s, "مؤهل-١").id]) == 0 and camp.total == 2
+    _set_engine(False, 0)
+    from mandoob.db import engine as _eng
+    with _eng.begin() as cx:
+        cx.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        cx.execute(delete(MarketingSend).where(MarketingSend.campaign_id == cid))
+        cx.execute(delete(MarketingCampaign).where(MarketingCampaign.id == cid))
+
+
+def test_web_draft_prepare_test_then_attach():
+    with TestClient(app) as c:
+        otp_login(c, ADMIN, "admin")
+        r = c.post("/marketing/campaign/draft", data={"name": f"{TAG}-درافت"}, follow_redirects=False)
+        assert r.status_code == 303
+        cid = int(r.headers["location"].rsplit("/", 1)[1])
+        files = {"image": ("o.png", b"\x89PNG\r\n\x1a\n", "image/png")}
+        data = {"name": f"{TAG}-درافت", "subject": "عرض سيارة آب", "body": "", "image_mode": "inline"}
+        assert c.post(f"/marketing/campaign/{cid}/edit", data=data, files=files, follow_redirects=False).status_code == 303
+        # تجربة على بريد داخلي والعدد صفر
+        assert c.post(f"/marketing/campaign/{cid}/test", data={"to": "owner@sayaraup.test"},
+                      follow_redirects=False).status_code == 303
+        assert c.get(f"/marketing/companies?draft={cid}").status_code == 200
+        with session_scope() as s:
+            ids = [str(_by(s, "مؤهل-١").id)]
+        r2 = c.post("/marketing/campaign/new", data={"draft": str(cid), "pick": ids}, follow_redirects=False)
+        assert r2.status_code == 303 and r2.headers["location"] == f"/marketing/campaign/{cid}"
+    with session_scope() as s:
+        camp = s.get(MarketingCampaign, cid)
+        assert camp.total == 1 and camp.image_attachment_id and (camp.build_summary or {}).get("tests")
+
+
 def test_web_flow_create_edit_preview():
     """تدفّق الويب الكامل: إنشاء حملة من المحدّدين، تعديلها، ثم عرض صفحتها ومعاينتها."""
     with session_scope() as s:
