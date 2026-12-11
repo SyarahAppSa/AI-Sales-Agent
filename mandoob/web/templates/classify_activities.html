@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% block title %}تصنيف النشاط آليًا{% endblock %}{% block content %}
+<div class="dash-head"><div>
+  <h1>تصنيف النشاط آليًا من البيانات الموجودة</h1>
+  <p class="small muted">يملأ خانة «النشاط» للمنشآت التي نشاطها فارغ أو «—» اعتمادًا على اسمها ومفتاح قطاعها الموجودَين لدينا — <b>بلا أي اتصال بالشبكة وبلا دفع ريال واحد</b>. لا يغيّر منشأة لها نشاط مسجّل، وتشغيله مرتين آمن.</p>
+</div></div>
+
+{% if flash %}<div class="flash {{ flash.kind }}">{{ flash.msg }}</div>{% endif %}
+
+<div class="card">
+  <div class="row" style="gap:24px;flex-wrap:wrap">
+    <div><div class="small muted">فُحِصت (نشاطها فارغ/—)</div><div style="font-size:1.6rem"><b>{{ r.scanned }}</b></div></div>
+    <div><div class="small muted">قابلة للتصنيف مجانًا</div><div style="font-size:1.6rem;color:#2a7"><b>{{ r.classifiable }}</b></div></div>
+    <div><div class="small muted">تبقى بلا تصنيف (تحتاج مصدرًا)</div><div style="font-size:1.6rem"><b>{{ r.unclassified }}</b></div></div>
+    {% if applied is not none %}<div><div class="small muted">طُبِّق الآن</div><div style="font-size:1.6rem;color:#2a7"><b>{{ applied }}</b></div></div>{% endif %}
+  </div>
+</div>
+
+<div class="grid g2">
+<div class="card tablewrap"><h2>التوزيع المتوقع حسب النشاط</h2><table>
+<tr><th>النشاط</th><th>عدد</th></tr>
+{% for label, n in by_activity %}<tr><td>{{ label }}</td><td>{{ n }}</td></tr>{% endfor %}
+{% if not by_activity %}<tr><td colspan="2" class="muted">لا شيء</td></tr>{% endif %}
+</table></div>
+
+<div class="card"><h2>تطبيق التصنيف</h2>
+<p class="small">المعاينة أعلاه <b>لا تغيّر البيانات</b>. اضغط الزر لتطبيق التصنيف فعليًا على الصفوف القابلة للتصنيف ({{ r.classifiable }} صفًا). يُكتب النشاط فقط لِمن خانته فارغة، ويُسجّل في سجل كل منشأة.</p>
+<form method="post" action="/admin/classify-activities" onsubmit="return confirm('سيُكتب النشاط على {{ r.classifiable }} منشأة. متابعة؟');">
+  <input type="hidden" name="confirm" value="1">
+  <button class="btn p">طبّق التصنيف على {{ r.classifiable }} منشأة</button>
+</form>
+<p class="small muted" style="margin-top:8px">فعل تصنيفي فقط لحقل النشاط — لا يرسل بريدًا ولا يتصل بأحد ولا يصرف تكلفة.</p>
+</div>
+</div>
+{% endblock %}

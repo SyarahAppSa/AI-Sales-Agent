@@ -33,7 +33,8 @@
 <div class="card" style="border:1px solid {{ '#c0392b' if stopped else '#2a7' }}">
   <div class="row" style="align-items:center;justify-content:space-between">
     <div><b>إعداد مهمة البحث</b>
-      <div class="small muted">تُطبَّق هذه الحدود على البحث الفوري والمجدول والعدّ المبدئي معًا. النطاق <b>صارم</b>: لا توسّع تلقائي لمدن أو أنشطة أخرى — بحث «النقل البري بالرياض» لا يمتد إلى جدة.</div></div>
+      <div class="small muted">تُطبَّق هذه الحدود على البحث الفوري والمجدول والعدّ المبدئي معًا. النطاق <b>صارم</b>: لا توسّع تلقائي لمدن أو أنشطة أخرى — بحث «النقل البري بالرياض» لا يمتد إلى جدة.</div>
+      {% if user and user.role == 'admin' %}<div class="small" style="margin-top:4px"><a href="/admin/classify-activities">تصنيف الأنشطة الفارغة من البيانات الموجودة (مجانًا) ←</a></div>{% endif %}</div>
     <div class="row" style="flex:0 0 auto;gap:8px">
       {% if stopped %}<span class="pill err">البحث موقوف يدويًا</span>
       <form method="post" action="/search/resume" style="margin:0"><button class="btn p">رفع الإيقاف</button></form>

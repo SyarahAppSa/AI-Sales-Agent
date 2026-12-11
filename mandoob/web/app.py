@@ -121,6 +121,7 @@ templates.env.globals.update(owned_phones=_owned_phones)
 
 def _startup() -> None:
     init_db()
+    _cap_threadpool()
     ensure_admin(settings.admin_email, settings.admin_password)
     from ..permissions import backfill_default_perms
     with session_scope() as s:
@@ -130,6 +131,22 @@ def _startup() -> None:
         start_background()
     elif not os.environ.get("PYTEST_CURRENT_TEST") and settings.database_url.startswith("postgres"):
         _start_watchdog()
+
+
+def _cap_threadpool() -> None:
+    """حدّ عدد خيوط تنفيذ المسارات المتزامنة بحيث لا يتجاوز سعة تجمّع قاعدة البيانات.
+
+    المسارات المتزامنة (SQLAlchemy المتزامن) تعمل في تجمّع خيوط Starlette (الافتراضي ٤٠)، وكل طلب يحجز
+    اتصالًا طوال معالجته. سعة التجمّع ٣٠ (١٠ + ٢٠ فائض). لو سُمح بأكثر من ٣٠ خيطًا متزامنًا لفَرغ التجمّع
+    فيفشل الطلب بخطأ «QueuePool timeout» بعد ٣٠ ثانية تحت ضغط عالٍ. نضبط الحدّ دون سعة التجمّع، فتنتظر
+    الطلبات الزائدة في طابور داخل الذاكرة (رخيص) بدل أن تفشل — تدهور لطيف تحت ضغط ٦٠ مستخدمًا متزامنًا.
+    """
+    try:
+        import anyio.to_thread
+        cap = int(os.environ.get("WEB_THREAD_LIMIT", "24"))
+        anyio.to_thread.current_default_thread_limiter().total_tokens = max(4, cap)
+    except Exception as e:  # noqa: BLE001 — لا يجب أن يمنع الإقلاع
+        log.warning("thread limiter cap skipped: %s", type(e).__name__)
 
 
 def _start_watchdog() -> None:
@@ -3126,6 +3143,31 @@ def search_resume(request: Request, user: User = Depends(require_manager), s=Dep
     audit(s, user, "search_resume", None)
     flash(request, "رُفع الإيقاف اليدوي. ابدأ دفعة من «ابحث الآن» أو فعّل البحث المجدول.")
     return back(_safe_referer(request))
+
+
+@app.get("/admin/classify-activities", response_class=HTMLResponse)
+def classify_activities_page(request: Request, user: User = Depends(require_admin), s=Depends(get_db, scope="function")):
+    """معاينة تصنيف النشاط آليًا من البيانات الموجودة (لا تغيّر شيئًا — إحصاء فقط)."""
+    from .. import classify
+    r = classify.backfill_missing_activities(s, apply=False)
+    by = sorted(r["by_activity"].items(), key=lambda kv: kv[1], reverse=True)
+    return render(request, "classify_activities.html", user, s, r=r, by_activity=by, applied=None)
+
+
+@app.post("/admin/classify-activities", response_class=HTMLResponse)
+def classify_activities_apply(request: Request, confirm: str = Form(""), user: User = Depends(require_admin),
+                              s=Depends(get_db, scope="function")):
+    """تطبيق التصنيف فعليًا (يتطلب تأكيدًا صريحًا من مدير المنصة)؛ فعل تصنيفي فقط، بلا شبكة وبلا تكلفة."""
+    from .. import classify
+    from ..auth import audit
+    if confirm != "1":
+        flash(request, "لم يُؤكَّد التطبيق.", "err")
+        return back("/admin/classify-activities")
+    r = classify.backfill_missing_activities(s, apply=True)
+    audit(s, user, "classify_activities_apply", None, applied=r["applied"], classifiable=r["classifiable"])
+    by = sorted(r["by_activity"].items(), key=lambda kv: kv[1], reverse=True)
+    flash(request, f"طُبِّق التصنيف على {r['applied']} منشأة (بلا تكلفة). تبقّى بلا تصنيف {r['unclassified']}.")
+    return render(request, "classify_activities.html", user, s, r=r, by_activity=by, applied=r["applied"])
 
 
 @app.post("/discover/import")

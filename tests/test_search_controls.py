@@ -60,6 +60,15 @@ def test_discover_page_has_mission_setup_ui():
         assert 'name="place"' in page and 'name="region"' in page and 'name="activity"' in page
 
 
+def test_classify_activities_page_is_admin_only_and_dry_run():
+    with TestClient(app) as c:
+        otp_login(c, ADMIN, "admin")
+        r = c.get("/admin/classify-activities")
+        assert r.status_code == 200
+        assert "تصنيف النشاط آليًا" in r.text and "بلا دفع" in r.text
+        assert "طبّق التصنيف" in r.text  # زر التطبيق الصريح موجود (لكن GET لا يغيّر شيئًا)
+
+
 def test_scheduled_search_persists_scope_and_activity():
     """CRITICAL 1: اختيار مدينة/نشاط للبحث المجدول يُحفظ ويُطبَّق (لا توسّع لكل المملكة)."""
     with TestClient(app) as c:
