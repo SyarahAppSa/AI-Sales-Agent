@@ -14,14 +14,26 @@ from .models import (Activity, Company, Consent, Contact, InboundLead, Marketing
                      MarketingSend, Suppression)
 from .timeutil import now_utc, riyadh_day_bounds_utc, riyadh_today
 
+# قالب العرض الافتراضي لسيارة آب — تحية باسم الشركة ({اسم_الشركة})، عربي/إنجليزي، يتبع الحملة
+# في نسبة الخصم ونص العرض (النص قابل للتعديل لكل حملة). يُستعمل في المعاينة والتجربة والإرسال الفعلي.
+DEFAULT_OFFER_SUBJECT = "🎉 مبروك يا فريق {اسم_الشركة}! خصم ٥٠٪ على اشتراك شركتكم · 50% OFF"
+DEFAULT_OFFER_BODY = (
+    "مبروك يا فريق {اسم_الشركة}! 🎉 شركتكم حصلت على خصم ٥٠٪ من قيمة الاشتراك — تستاهلون\n\n"
+    "EN: Congratulations, {company} team! You earned 50% off your subscription.\n\n"
+    "تحكّم كامل في وقود أسطولك مع سيارة آب: فواتير فورية، تقارير لحظية، "
+    "وشبكة محطات تغطّي المملكة — بلا هدر.\n\n"
+    "EN: Full control of your fleet fuel — instant invoices, live reports, nationwide stations.\n\n"
+    "تواصل معنا على الواتساب ونجهّز حسابك خلال دقائق.\n\n"
+    "EN: Message us on WhatsApp — setup in minutes.")
+
 # مفاتيح إعدادات التشغيل الذاتي (تُحفظ ضمن إعدادات مركز التسويق — JSON، بلا ترحيل)
 AP_DEFAULTS = {
     "auto_mode": False,            # التشغيل الذاتي — مُطفأ حتى اعتماد المالك
     "daily_target": 0,             # هدف يومي لعدد العملاء الجدد المستهدفين (0 = لا تنسيق ذاتي)
     "grant_published_basis": True, # فتح أهلية البريد التجاري المنشور تلقائيًا
-    # قالب العرض الذاتي (رسالة Syarah) — يُستعمل لبناء الحملة اليومية
-    "auto_subject": "",
-    "auto_body": "",
+    # قالب العرض الذاتي (رسالة Syarah) — يُستعمل لبناء الحملة اليومية (افتراضي جاهز قابل للتعديل)
+    "auto_subject": DEFAULT_OFFER_SUBJECT,
+    "auto_body": DEFAULT_OFFER_BODY,
     "auto_image_attachment_id": 0,
     "auto_batch_cap": 1000,        # حدّ ما يُضاف للحملة اليومية في كل دورة (أمان)
 }

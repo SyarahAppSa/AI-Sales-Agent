@@ -249,6 +249,25 @@ def test_bilingual_en_blocks_render_ltr():
     assert "EN:" not in html                        # تُزال البادئة من الناتج
 
 
+def test_offer_greeting_uses_company_name_and_vip_signoff():
+    """التحية تُظهر اسم الشركة، والتوقيع الافتراضي = «فريق علاقات كبار العملاء VIP»،
+    والهوية خزامية (#66489D) في القالب نفسه (معاينة/تجربة/إرسال)."""
+    from mandoob import campaigns as CP
+    from mandoob import autopilot as AP
+    from mandoob.models import MailAccount, MarketingCampaign, MarketingSend
+    # حساب بلا توقيع ⇒ يسقط على التوقيع الافتراضي (فريق علاقات كبار العملاء)
+    acct = MailAccount(provider="sandbox", sender_address="s@x.test", sender_name="سيارة آب",
+                       signature_html="")
+    camp = MarketingCampaign(name="t", subject=AP.DEFAULT_OFFER_SUBJECT, body=AP.DEFAULT_OFFER_BODY)
+    send = MarketingSend(campaign_id=0, company_id=0, company_name="شركة النور", email="a@b.test")
+    subject, text, html = CP.render_message(camp, send, acct)
+    assert "مبروك يا فريق شركة النور" in html        # التحية باسم الشركة
+    assert "{اسم_الشركة}" not in html and "{company}" not in html  # لا رموز متبقّية
+    assert "فريق علاقات كبار العملاء" in html and "VIP" in html     # توقيع كبار العملاء
+    assert "#66489D" in html                         # لون الهوية الخزامي
+    assert "شركة النور" in text                       # النص الصريح أيضًا مُشخصَن
+
+
 def test_draft_then_attach_and_imageonly():
     """تجهيز مسودّة فارغة، صورة فقط (بلا نص)، ثم إضافة الشركات بنفس العرض."""
     from mandoob.models import Attachment

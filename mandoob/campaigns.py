@@ -15,6 +15,7 @@ import re
 from sqlalchemy import func, select
 
 from . import marketing as MK
+from .brand import hexcolor as _hx
 from .config import settings
 from .db import session_scope
 from .mail import get_provider
@@ -232,7 +233,24 @@ def has_unresolved_company_token(text: str) -> bool:
 _FONT = "'Tajawal','Segoe UI','Dubai',Tahoma,Arial,sans-serif"
 _FONT_IMPORT = ("<style>@import url('https://fonts.googleapis.com/css2?"
                 "family=Tajawal:wght@400;500;700;800&display=swap');</style>")
-# هوية سيارة آب: بنفسجي غامق متدرّج + لمسة سماوية + لافندر فاتح — ثنائي اللغة
+# هوية سيارة آب (الملف التعريفي): خزامي #66489D + بنفسجي داكن/عميق + خزامي فاتح — ثنائي اللغة.
+# كل الألوان من المرجع المركزي mandoob/brand.py (نفس هوية الواجهة والتقارير).
+_L = _hx("66489D")       # الخزامي الرئيسي (أزرار/روابط/عناوين بارزة)
+_DK = _hx("161124")      # البنفسجي الداكن (النص الأساسي + بداية التدرّج)
+_DP = _hx("271F59")      # البنفسجي العميق (نهاية التدرّج)
+_PL = _hx("C0B1D7")      # الخزامي الفاتح (تفاصيل فوق الداكن)
+_BG = _hx("F4F4FA")      # خلفية الصفحة
+_SOFT = _hx("EDE8F5")    # خزامي فاتح جدًا (خلفيات هادئة)
+_LINE = _hx("E7E1F0")    # حدود فاتحة
+_GREY = _hx("5E5871")    # رمادي بنفسجي (نص مساند/تواريخ)
+
+# توقيع «فريق علاقات كبار العملاء» الافتراضي — يظهر في ختام رسالة العرض (VIP بخط أصغر خزامي).
+DEFAULT_SIGNATURE_HTML = (
+    "يسعدنا ترتيب عرض يناسب حجم أسطولكم وطبيعة تشغيله.<br>"
+    f"<b style=\"color:{_DK};\">فريق علاقات كبار العملاء</b> "
+    f"<span style=\"color:{_L};font-size:12px;font-weight:800;letter-spacing:1px;\">VIP</span><br>"
+    "سيارة آب")
+
 _BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك · Smart fuel management for your fleet"
 _SITE = "syarahapp.sa"
 # عناصر قابلة للتعديل: عرض المناسبة + التواصل عبر واتساب والرقم الموحّد
@@ -265,12 +283,12 @@ def is_vip_company(c) -> bool:
 
 def _vip_html() -> str:
     return (
-        f"<div style=\"margin:22px 0;background:#1e0b3f;"
-        f"background-image:linear-gradient(135deg,#1e0b3f 0%,#3b1570 100%);"
-        f"border:1px solid #e8c56a;border-radius:14px;padding:20px 22px;text-align:right;\">"
-        f"<div style=\"color:#e8c56a;font-size:16px;font-weight:800;margin-bottom:8px;\">{VIP_TITLE}</div>"
+        f"<div style=\"margin:22px 0;background:{_DK};"
+        f"background-image:linear-gradient(135deg,{_DK} 0%,{_DP} 100%);"
+        f"border:1px solid {_L};border-radius:14px;padding:20px 22px;text-align:right;\">"
+        f"<div style=\"color:{_PL};font-size:16px;font-weight:800;margin-bottom:8px;\">{VIP_TITLE}</div>"
         f"<div style=\"color:#f3ecff;font-size:14px;line-height:1.9;\">{VIP_AR}"
-        f"<br><span dir=\"ltr\" style=\"display:inline-block;color:#c9b7ea;font-size:13px;\">{VIP_EN}</span>"
+        f"<br><span dir=\"ltr\" style=\"display:inline-block;color:{_PL};font-size:13px;\">{VIP_EN}</span>"
         f"</div></div>")
 
 
@@ -278,8 +296,8 @@ def _promo_html() -> str:
     if not (PROMO_ON and PROMO_TEXT.strip()):
         return ""
     return (f"<div style=\"text-align:center;margin:0 0 22px;\">"
-            f"<span style=\"display:inline-block;background:#7c3aed;"
-            f"background-image:linear-gradient(90deg,#7c3aed,#22d3ee);color:#ffffff;font-weight:800;"
+            f"<span style=\"display:inline-block;background:{_L};"
+            f"background-image:linear-gradient(90deg,{_DP},{_L});color:#ffffff;font-weight:800;"
             f"font-size:15px;padding:11px 22px;border-radius:999px;letter-spacing:.3px;\">"
             f"{_html.escape(PROMO_TEXT)}</span></div>")
 
@@ -288,15 +306,15 @@ def _contact_html() -> str:
     wa = (f"<a href=\"https://wa.me/{WA_NUMBER}\" style=\"display:inline-block;background:#25d366;"
           f"color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:700;"
           f"font-size:15px;\">💬 تواصل معنا عبر واتساب · Chat on WhatsApp</a>") if WA_NUMBER else ""
-    num = (f"<div style=\"margin-top:12px;color:#4b3f63;font-size:14px;\">الرقم الموحّد · Unified: "
-           f"<a href=\"tel:{UNIFIED_NUMBER}\" style=\"color:#7c3aed;font-weight:800;text-decoration:none;\">"
+    num = (f"<div style=\"margin-top:12px;color:{_GREY};font-size:14px;\">الرقم الموحّد · Unified: "
+           f"<a href=\"tel:{UNIFIED_NUMBER}\" style=\"color:{_L};font-weight:800;text-decoration:none;\">"
            f"{UNIFIED_NUMBER}</a></div>") if UNIFIED_NUMBER else ""
-    info = (f"<div style=\"margin-top:6px;color:#4b3f63;font-size:14px;\">للمعلومات · Info: "
-            f"<a href=\"mailto:{INFO_EMAIL}\" style=\"color:#7c3aed;font-weight:700;text-decoration:none;\">"
+    info = (f"<div style=\"margin-top:6px;color:{_GREY};font-size:14px;\">للمعلومات · Info: "
+            f"<a href=\"mailto:{INFO_EMAIL}\" style=\"color:{_L};font-weight:700;text-decoration:none;\">"
             f"{INFO_EMAIL}</a></div>") if INFO_EMAIL else ""
     if not (wa or num or info):
         return ""
-    return (f"<div style=\"margin-top:26px;padding-top:20px;border-top:1px solid #ece6f6;text-align:center;\">"
+    return (f"<div style=\"margin-top:26px;padding-top:20px;border-top:1px solid {_LINE};text-align:center;\">"
             f"{wa}{num}{info}</div>")
 
 
@@ -314,54 +332,54 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         esc = _html.escape(txt).replace(chr(10), "<br>")
         if not is_en and not seen_ar_head:
             seen_ar_head = True
-            parts.append(f"<div style=\"font-size:22px;font-weight:800;color:#4c1d95;line-height:1.6;"
+            parts.append(f"<div style=\"font-size:22px;font-weight:800;color:{_L};line-height:1.6;"
                          f"margin:0 0 6px;\">{esc}</div>")
         elif is_en and not seen_en_head:
             seen_en_head = True
-            parts.append(f"<div dir=\"ltr\" style=\"font-size:16px;font-weight:700;color:#7c3aed;"
+            parts.append(f"<div dir=\"ltr\" style=\"font-size:16px;font-weight:700;color:{_L};"
                          f"text-align:left;line-height:1.5;margin:0 0 16px;\">{esc}</div>")
         elif is_en:
-            parts.append(f"<p dir=\"ltr\" style=\"margin:0 0 15px;text-align:left;color:#6f6388;"
+            parts.append(f"<p dir=\"ltr\" style=\"margin:0 0 15px;text-align:left;color:{_GREY};"
                          f"font-size:14px;line-height:1.8;\">{esc}</p>")
         else:
             parts.append(f"<p style=\"margin:0 0 6px;\">{esc}</p>")
     paras = "".join(parts)
     sig_block = ""
     if (signature_html or "").strip():
-        sig_block = (f"<div style=\"margin-top:26px;padding-top:18px;border-top:1px solid #ece6f6;"
-                     f"color:#4b3f63;font-size:14px;line-height:1.9;\">{signature_html}</div>")
+        sig_block = (f"<div style=\"margin-top:26px;padding-top:18px;border-top:1px solid {_LINE};"
+                     f"color:{_GREY};font-size:14px;line-height:1.9;\">{signature_html}</div>")
     wordmark = _html.escape(brand or "سيارة آب")
     return (
         f"{_FONT_IMPORT}"
-        f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:#f4f1fb;\">"
+        f"<div dir=\"rtl\" style=\"margin:0;padding:0;background:{_BG};\">"
         f"<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" "
-        f"style=\"background:#f4f1fb;padding:26px 12px;\"><tr><td align=\"center\">"
+        f"style=\"background:{_BG};padding:26px 12px;\"><tr><td align=\"center\">"
         f"<table role=\"presentation\" width=\"600\" cellpadding=\"0\" cellspacing=\"0\" "
-        f"style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid #ece6f6;"
+        f"style=\"max-width:600px;width:100%;background:#ffffff;border:1px solid {_LINE};"
         f"border-radius:18px;overflow:hidden;font-family:{_FONT};"
-        f"box-shadow:0 6px 22px rgba(60,20,120,.08);\">"
-        # الترويسة — بنفسجي متدرّج مع الشعار
-        f"<tr><td style=\"background:#3a1570;background-image:linear-gradient(120deg,#1e0b3f 0%,#4c1d95 55%,#7c3aed 100%);"
+        f"box-shadow:0 6px 22px rgba(22,17,36,.10);\">"
+        # الترويسة — تدرّج بنفسجي داكن→عميق→خزامي مع الشعار (هوية سيارة آب)
+        f"<tr><td style=\"background:{_DP};background-image:linear-gradient(120deg,{_DK} 0%,{_DP} 55%,{_L} 100%);"
         f"padding:22px 28px 20px;text-align:right;\">"
         f"<div style=\"color:#ffffff;font-size:26px;font-weight:800;letter-spacing:1px;\">{wordmark}</div>"
-        f"<div style=\"color:#c4b6ec;font-size:13px;letter-spacing:3px;margin-top:2px;"
+        f"<div style=\"color:{_PL};font-size:13px;letter-spacing:3px;margin-top:2px;"
         f"font-family:Arial,sans-serif;\">syarah app</div>"
-        f"<div style=\"color:#d9ccf5;font-size:12px;margin-top:8px;\">{_BRAND_TAGLINE}</div></td></tr>"
-        # لمسة سماوية رفيعة
-        f"<tr><td style=\"height:3px;background:#22d3ee;background-image:linear-gradient(90deg,#22d3ee,#7c3aed);"
+        f"<div style=\"color:{_PL};font-size:12px;margin-top:8px;\">{_BRAND_TAGLINE}</div></td></tr>"
+        # لمسة خزامية رفيعة
+        f"<tr><td style=\"height:3px;background:{_L};background-image:linear-gradient(90deg,{_PL},{_L});"
         f"line-height:3px;font-size:0;\">&nbsp;</td></tr>"
         # المتن — شارة المناسبة، العنوان والنص، الصورة، التوقيع، ثم التواصل (واتساب/الموحّد/info)
-        f"<tr><td style=\"padding:24px 28px;color:#2a2140;font-size:15px;line-height:1.85;text-align:right;\">"
+        f"<tr><td style=\"padding:24px 28px;color:{_DK};font-size:15px;line-height:1.85;text-align:right;\">"
         f"{_promo_html()}{paras}{img_html}{(_vip_html() if vip else '')}{sig_block}{_contact_html()}</td></tr>"
         # التذييل
-        f"<tr><td style=\"background:#faf8fe;padding:20px 30px;text-align:right;color:#8c7fa6;"
-        f"font-size:12px;line-height:1.9;border-top:1px solid #ece6f6;\">"
-        f"<a href=\"https://{_SITE}\" style=\"color:#7c3aed;text-decoration:none;font-weight:700;\">{_SITE}</a>"
+        f"<tr><td style=\"background:{_SOFT};padding:20px 30px;text-align:right;color:{_GREY};"
+        f"font-size:12px;line-height:1.9;border-top:1px solid {_LINE};\">"
+        f"<a href=\"https://{_SITE}\" style=\"color:{_L};text-decoration:none;font-weight:700;\">{_SITE}</a>"
         f"&nbsp;·&nbsp;{OPT_OUT_LINE}<br>"
         f"لإلغاء الاشتراك في الرسائل التسويقية "
-        f"<a href=\"{unsub_url}\" style=\"color:#7c3aed;text-decoration:underline;\">اضغط هنا</a>.</td></tr>"
+        f"<a href=\"{unsub_url}\" style=\"color:{_L};text-decoration:underline;\">اضغط هنا</a>.</td></tr>"
         f"</table>"
-        f"<div style=\"color:#b3a7cc;font-size:11px;margin-top:14px;font-family:Tahoma,Arial,sans-serif;\">"
+        f"<div style=\"color:{_GREY};font-size:11px;margin-top:14px;font-family:Tahoma,Arial,sans-serif;\">"
         f"© سيارة آب · {_SITE}</div>"
         f"</td></tr></table></div>")
 
@@ -372,7 +390,7 @@ def render_message(campaign: MarketingCampaign, send: MarketingSend, account: Ma
     unsub_url = f"{base}/u/{unsub_token(send)}"
     subject = _apply_placeholders(campaign.subject or campaign.name, send.company_name)
     body = _apply_placeholders(campaign.body, send.company_name)
-    sig = account.signature_html or ""
+    sig = (account.signature_html or "").strip() or DEFAULT_SIGNATURE_HTML
     brand = account.sender_name or "سيارة آب"
     img_html = ""
     if campaign.image_mode == "inline" and campaign.image_attachment_id:
