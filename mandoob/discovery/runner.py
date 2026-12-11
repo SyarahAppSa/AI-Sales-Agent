@@ -399,15 +399,23 @@ def _prequalified_fit(cand: Candidate, site, cat: Category, exclusions: list[str
                      decision_unit=SECTORS.get(cat.sector_key, {}).get("decision_unit"))
 
 
-def enrich_incomplete(*, crawler: Crawler | None = None, limit: int = 100) -> int:
-    """يعود للبحث عن البيان الناقص للشركات «قيد استكمال البيانات»."""
+def enrich_incomplete(*, crawler: Crawler | None = None, limit: int = 100,
+                      sectors: list[str] | None = None) -> int:
+    """يعود للبحث عن البيان الناقص للشركات «قيد استكمال البيانات».
+
+    sectors: إن حُدِّد، يقتصر الإثراء على هذه القطاعات (مثل النقل/اللوجستيات/الصناعة/المقاولات)
+    ليصرف الاستكمال المدفوع على الاستهداف المعتمد أولًا؛ None = كل القطاعات (السلوك السابق).
+    """
     crawler = crawler or Crawler(max_pages=10)
     completed = 0
+    sec = [x for x in (sectors or []) if x] or None
     # شركات عُرف اسمها فقط (مثل الناقلين المذكورين في صفحات العملاء): نبحث أولًا عن موقعها الرسمي
     with session_scope() as s:
-        nosite = [(c.id, c.name, c.city) for c in s.scalars(
-            select(Company).where(Company.data_status == "incomplete", Company.website.is_(None),
-                                  Company.is_test.is_(False), Company.enrich_attempts < 2).limit(min(limit, 10)))]
+        q1 = select(Company).where(Company.data_status == "incomplete", Company.website.is_(None),
+                                   Company.is_test.is_(False), Company.enrich_attempts < 2)
+        if sec:
+            q1 = q1.where(Company.sector_key.in_(sec))
+        nosite = [(c.id, c.name, c.city) for c in s.scalars(q1.limit(min(limit, 10)))]
     for cid, name, city in nosite:
         site_url = find_official_website(name, city)
         with session_scope() as s:
@@ -418,13 +426,14 @@ def enrich_incomplete(*, crawler: Crawler | None = None, limit: int = 100) -> in
                 c.retry_enrich_at = None
                 log_activity(s, cid, "data", "عُثر على الموقع الرسمي", site_url)
     with session_scope() as s:
+        q2 = select(Company.id).where(Company.data_status == "incomplete", Company.website.isnot(None),
+                                      Company.is_test.is_(False),
+                                      Company.enrich_attempts < 5,
+                                      (Company.retry_enrich_at.is_(None)) | (Company.retry_enrich_at <= now_utc()))
+        if sec:
+            q2 = q2.where(Company.sector_key.in_(sec))
         ids = [cid for (cid,) in s.execute(
-            select(Company.id).where(Company.data_status == "incomplete", Company.website.isnot(None),
-                                     Company.is_test.is_(False),
-                                     Company.enrich_attempts < 5,
-                                     (Company.retry_enrich_at.is_(None)) | (Company.retry_enrich_at <= now_utc()))
-            .order_by(Company.retry_enrich_at.asc().nulls_first(), Company.id.desc())
-            .limit(limit))]
+            q2.order_by(Company.retry_enrich_at.asc().nulls_first(), Company.id.desc()).limit(limit))]
     for cid in ids:
         with session_scope() as s:
             c = s.get(Company, cid)

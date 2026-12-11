@@ -280,7 +280,9 @@ def enrich_tick(limit: int = 5) -> int:
     from .config import settings
     if not settings.ai_enabled or not paid_enabled():  # لا تُستهلك محاولات الاستكمال والبحث المدفوع موقوف
         return 0
-    budget = float((get_setting(ENRICH_KEY) or {}).get("budget_usd", 3))
+    cfg = get_setting(ENRICH_KEY) or {}
+    budget = float(cfg.get("budget_usd", 3))
+    sectors = cfg.get("sectors") or None  # قطاعات مستهدفة للإثراء (نقل/لوجستيات/صناعة/مقاولات) — None = الكل
     with session_scope() as s:
         if enrich_spent_today(s) >= budget:
             return 0
@@ -288,4 +290,4 @@ def enrich_tick(limit: int = 5) -> int:
         if not ok:
             return 0
         from .discovery.runner import enrich_incomplete
-        return enrich_incomplete(limit=limit)
+        return enrich_incomplete(limit=limit, sectors=sectors)

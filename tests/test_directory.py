@@ -260,3 +260,23 @@ def test_spent_counts_all_cost_since_start_not_only_dir_notes():
     record_cost("claude", 1, 0.20, note="dir:web_search:harvest")
     with session_scope() as s:
         assert DIR._spent(s, s.get(DirectoryRun, rid)) >= 0.60      # تشمل الملاحظتين لا «dir:» وحدها
+
+
+def test_enrich_incomplete_respects_sectors_filter():
+    """الإثراء الموجّه: عند تحديد القطاعات تُعالَج شركات القطاع المستهدف فقط (نقل)، لا غيرها (صحة)."""
+    from mandoob.discovery.runner import enrich_incomplete
+    init_db()
+    with session_scope() as s:
+        s.add(Company(name="شركة نقل مستهدفة", name_norm="enrich_tgt", sector_key="transport",
+                      website="https://tgt-enrich.example", domain="tgt-enrich.example",
+                      data_status="incomplete", enrich_attempts=3))
+        s.add(Company(name="عيادة خارج الاستهداف", name_norm="enrich_non", sector_key="health",
+                      website="https://non-enrich.example", domain="non-enrich.example",
+                      data_status="incomplete", enrich_attempts=3))
+        s.flush()
+    enrich_incomplete(crawler=FakeCrawler(), limit=50, sectors=["transport"])  # لا شبكة: مواقع غير مسجّلة
+    with session_scope() as s:
+        tgt = s.scalar(select(Company).where(Company.name == "شركة نقل مستهدفة"))
+        non = s.scalar(select(Company).where(Company.name == "عيادة خارج الاستهداف"))
+        assert tgt.enrich_attempts == 4   # عولجت (القطاع المستهدف)
+        assert non.enrich_attempts == 3   # لم تُمسّ (خارج القطاع)
