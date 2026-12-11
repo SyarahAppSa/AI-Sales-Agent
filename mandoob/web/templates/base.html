@@ -120,4 +120,5 @@ setInterval(function(){var a=document.activeElement;var editing=a&&/INPUT|SELECT
  if(dirty||editing){note.style.display='block';return}location.reload()},sec*1000)})();
 </script>
 {% if user and sec_policy %}<script>window.SECPOLICY={{ sec_policy|tojson }};</script><script src="/static/security.js?v={{ css_v }}" defer></script>{% endif %}
+{% if user and welcome %}{% from "_welcome.html" import welcome_celebration %}{{ welcome_celebration(welcome) }}{% endif %}
 </body></html>

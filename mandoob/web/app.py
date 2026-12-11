@@ -1351,7 +1351,8 @@ def home(request: Request, period: str = "7d", lb: str = "day", user: User = Dep
                   goal_n=goal_n, goal_why=_why(s) if goal_n < daily_target(s) else "",
                   today=riyadh_today(), recent=recent_customers(s, user), follow=needs_followup_today(s, user)[:8],
                   health=search_status(s), perf=perf, perf_today=perf_today, period=period, PERIODS=PERIODS,
-                  lb=_lb_board(s, user, lb), auto_assign_on=__import__("mandoob.assignment", fromlist=["x"]).auto_enabled(s))
+                  lb=_lb_board(s, user, lb), auto_assign_on=__import__("mandoob.assignment", fromlist=["x"]).auto_enabled(s),
+                  welcome=_welcome(request, user, s))
 
 
 @app.post("/assign/auto")
@@ -4683,7 +4684,8 @@ def portal_home(request: Request, q: str = "", page: int = 1, user: User = Depen
     rows = _portal_rows(s, user, q, page=page, per=50)  # يُبنى ويُرسل ما تعرضه الصفحة فقط (الـ50)
     return render(request, "portal_home.html", user, s, rows=rows, q=q, can=lambda p: can(user, p), page=page, total=total,
                   d=describe(user), mask=lambda t: mask_text(user, t), csum=_csum(s, [r["c"] for r in rows]),
-                  me=(me := _my_card(s, user)), now_hour=to_riyadh(now_utc()).hour, cele=_celebration(request, me))
+                  me=(me := _my_card(s, user)), now_hour=to_riyadh(now_utc()).hour, cele=_celebration(request, me),
+                  welcome=_welcome(request, user, s))
 
 
 def _celebration(request, me):
@@ -4697,6 +4699,50 @@ def _celebration(request, me):
         return None
     request.session["cele_done"] = key
     return m
+
+
+_WELCOME_PHRASES = {
+    "rep": [
+        "اليوم يومك يا {n}!",
+        "صباح الإنجاز يا {n} 🌟",
+        "خلّها بدايةً قوية يا {n}!",
+        "{n}، فرصك تنتظرك اليوم.",
+        "جاهز للصفقة يا {n}؟",
+        "يومٌ جديد وفرص جديدة يا {n}.",
+        "وريهم شطارتك يا {n}!",
+    ],
+    "manager": [
+        "يا {n}، مين بتعطيه دفعة اليوم؟",
+        "{n}، فريقك ينتظر قيادتك اليوم.",
+        "مين نجم اليوم يا {n}؟",
+        "يا {n}، وين نركّز اليوم؟",
+        "{n}، خلّ اليوم يومهم!",
+        "قرارك اليوم يا {n} يصنع الفرق.",
+        "يا {n}، شوف مين يحتاج دعمك.",
+    ],
+}
+_WELCOME_BTN = {"rep": ("خلّنا نبدأ", None), "manager": ("شوف فريقك", "/team-activity")}
+
+
+def _welcome(request, user, s=None):
+    """احتفال أول دخول ناجح في اليوم (بتوقيت الرياض): مرة واحدة يوميًا لكل جلسة.
+    يُحسب الاسم الأول والدور والعبارة (تتبدّل خلال الأسبوع) في الخادم."""
+    if user is None:
+        return None
+    today = riyadh_today().isoformat()
+    if request.session.get("welcome_done") == today:
+        return None
+    request.session["welcome_done"] = today
+    variant = "manager" if user.role in ("admin", "manager") else "rep"
+    nm = (user.name or "").strip()
+    first = nm.split()[0] if nm else "صديقنا"
+    idx = to_riyadh(now_utc()).weekday() % 7            # تدوير العبارة خلال الأسبوع
+    phrase = _WELCOME_PHRASES[variant][idx].replace("{n}", first)
+    label, href = _WELCOME_BTN[variant]
+    # زر «شوف فريقك» لا يفتح لوحة الفريق إلا لمن يملك صلاحية رؤيتها؛ غير ذلك يُغلق فقط
+    if variant == "manager" and not (s is not None and _can_team_report(s, user)):
+        href = None
+    return {"first": first, "variant": variant, "phrase": phrase, "btn_label": label, "btn_href": href}
 
 
 def _my_card(s, user):
