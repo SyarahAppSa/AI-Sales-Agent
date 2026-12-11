@@ -459,8 +459,14 @@ def launch_blockers(s, campaign: MarketingCampaign) -> list[str]:
         out.append("المحرّك موقوف — فعّله من إعدادات مركز التسويق أولًا.")
     if (st.get("email_daily_cap") or 0) <= 0:
         out.append("السقف اليومي للبريد = ٠ — اضبط سقفًا يوميًا في الإعدادات قبل الإطلاق.")
-    if not _account(s, campaign):
+    acct = _account(s, campaign)
+    if not acct:
         out.append("لا يوجد حساب بريد معتمد.")
+    else:
+        from .sender import customer_send_block
+        blk = customer_send_block(acct)
+        if blk:
+            out.append(blk)
     if campaign.total <= 0:
         out.append("لا يوجد مستلمون مؤهّلون في هذه الحملة.")
     if not (campaign.subject or "").strip():
@@ -570,7 +576,14 @@ def _send_one(send_id: int) -> None:
             send.detail = res.detail or ""
             _record_sent(s, campaign, send)
         else:
-            send.status, send.detail, send.updated_at = "failed", (res.detail if res else err), now_utc()
+            detail = (res.detail if res else err)
+            send.status, send.detail, send.updated_at = "failed", detail, now_utc()
+            from .sender import alert_admins, looks_like_send_auth_failure
+            if looks_like_send_auth_failure(detail):   # فشل مصادقة/عنوان: أوقف الحملة ونبّه الإدارة
+                campaign.status = "paused"
+                alert_admins(s, "تم إيقاف الحملة: تعذّر الإرسال من عنوان المُرسِل",
+                             f"حملة «{campaign.subject or campaign.name}» توقّفت لأن الإرسال فشل: {detail}",
+                             throttle_key="alert:send_failure")
 
 
 def _record_sent(s, campaign: MarketingCampaign, send: MarketingSend) -> None:

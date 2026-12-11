@@ -279,6 +279,12 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
         sec_unread = s.scalar(select(func.count(_SE.id)).where(_SE.read.is_(False),
                      _SE.severity.in_(("high", "critical")))) or 0
     show_wm = user is not None and user.role != "admin" and secp.get("watermark", True)
+    sender_warn = ""
+    if user is not None and s is not None and user.role in ("admin", "manager"):
+        from ..outreach import active_account
+        from ..sender import APPROVED_ADDR, APPROVED_NAME, is_approved
+        if not is_approved(active_account(s)):
+            sender_warn = f"عنوان المُرسِل الرسمي «{APPROVED_NAME} <{APPROVED_ADDR}>» غير مُعتمد بعد — الإرسال للعملاء موقوف حتى اعتماده من صفحة البريد."
     return templates.TemplateResponse(request, name, {"user": user, "unread": unread, "flash": flash, "demo_on": demo,
                                                       "emerg_unread": emerg, "cm_unread": cm_unread,
                                                       "can_team_report": _can_team_report(s, user), "can_emergency": _can_emerg(user),
@@ -290,6 +296,7 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
                                                       "outreach_on": settings.auto_outreach_enabled,
                                                       "can_contract_view": _can_doc_view(user, "contract"),
                                                       "can_quote_view": _can_doc_view(user, "quote"),
+                                                      "sender_warn": sender_warn,
                                                       "path": request.url.path, **ctx})
 
 
@@ -3980,6 +3987,40 @@ def mail_smtp(request: Request, password: str = Form(...), smtp_user: str = Form
     acct.smtp_host, acct.smtp_port, acct.smtp_user, acct.smtp_password_enc = host, 465, login, seal(password)
     audit(s, user, "mail_secret", user, provider="smtp", host=host)
     flash(request, f"نجح الاتصال بخادم البريد ({host}) وحُفظت كلمة السر مشفّرة. أرسل الآن «رسالة تجربة» للتأكيد النهائي.")
+    return back("/mail")
+
+
+@app.post("/mail/adopt-syarah")
+def mail_adopt_syarah(request: Request, password: str = Form(...), user: User = Depends(require_admin),
+                      s=Depends(get_db, scope="function")):
+    """اعتماد «سيارة آب <syarahapp@mandoob.live>» مُرسِلًا رسميًا بخطوة واحدة آمنة:
+    تُختبر كلمة سر صندوق Zoho بالدخول أولًا، ولا يُفعّل العنوان الجديد (ولا يُعطّل الحالي)
+    إلا بعد نجاح الدخول — فلا ينقطع إرسال رموز الدخول ولا يُقفَل النظام إن فشلت كلمة السر."""
+    from ..auth import audit
+    from ..mail.smtp import check_login
+    from ..secretbox import seal
+    from ..sender import APPROVED_ADDR, APPROVED_NAME
+    host, why = check_login(APPROVED_ADDR, password, "smtp.zoho.com")
+    if not host:
+        flash(request, f"لم يُعتمد العنوان ولم يتغيّر شيء: تعذّر الدخول إلى صندوق {APPROVED_ADDR} — {why}.", "err")
+        return back("/mail")
+    acct = s.scalar(select(MailAccount).where(MailAccount.provider == "smtp",
+                    func.lower(MailAccount.sender_address) == APPROVED_ADDR).order_by(MailAccount.id))
+    if acct is None:
+        acct = MailAccount(provider="smtp", sender_address=APPROVED_ADDR)
+        s.add(acct)
+        s.flush()
+    for a in s.scalars(select(MailAccount)):     # لا نُفعّل الجديد إلا بعد نجاح الدخول أعلاه
+        a.active = (a.id == acct.id)
+    acct.sender_name = APPROVED_NAME
+    acct.reply_mailbox = APPROVED_ADDR           # تصل ردود العملاء إلى العنوان نفسه
+    acct.smtp_host, acct.smtp_port, acct.smtp_user = host, 465, APPROVED_ADDR
+    acct.smtp_password_enc = seal(password)
+    acct.verified_at = None                      # يُثبَّت نهائيًا بأول رسالة تجربة ناجحة
+    audit(s, user, "mail_adopt", user, provider="smtp", host=host, addr=APPROVED_ADDR)
+    flash(request, f"نجح الدخول وحُفظت كلمة السر مشفّرة. اعتُمد «{APPROVED_NAME} <{APPROVED_ADDR}>» "
+                   "مُرسِلًا رسميًا ولاستقبال الردود، وطُبِّق على كل الحملات المنتظرة. "
+                   "أرسل الآن «رسالة تجربة» إلى بريدك للمراجعة النهائية.")
     return back("/mail")
 
 

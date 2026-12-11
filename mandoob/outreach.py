@@ -246,6 +246,14 @@ def send_due(campaign_id: int | None = None, *, ignore_window: bool = False, max
     if outreach_disabled():
         return stats
     with session_scope() as s:
+        from .sender import alert_admins, customer_send_block
+        blk = customer_send_block(active_account(s))      # لا يخرج بريد للعملاء من عنوان غير معتمد
+        if blk:
+            alert_admins(s, "الإرسال للعملاء موقوف: عنوان المُرسِل غير معتمد", blk,
+                         throttle_key="alert:sender_not_approved")
+            stats["held"] = 1
+            return stats
+    with session_scope() as s:
         q = select(OutboundMessage.id, OutboundMessage.campaign_id).where(OutboundMessage.status == "queued")
         if campaign_id:
             q = q.where(OutboundMessage.campaign_id == campaign_id)
