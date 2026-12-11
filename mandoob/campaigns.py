@@ -209,8 +209,22 @@ def verify_unsub(token: str) -> tuple[int, int, str] | None:
 
 # ---------------------------------------------------------------- تركيب الرسالة
 
+# رموز اسم الشركة المدعومة في العنوان والنص — تُستبدل باسم الشركة لكل مستلم على حدة.
+# {اسم_الشركة} هو الرمز المعتمد في «حملة بريدية من ملف Excel»؛ والبقية مرادفات متوافقة مع ما سبق.
+COMPANY_TOKEN = "{اسم_الشركة}"
+_COMPANY_TOKENS = (COMPANY_TOKEN, "{الشركة}", "{company}")
+
+
 def _apply_placeholders(text: str, company_name: str) -> str:
-    return (text or "").replace("{الشركة}", company_name).replace("{company}", company_name)
+    out = text or ""
+    for tok in _COMPANY_TOKENS:
+        out = out.replace(tok, company_name)
+    return out
+
+
+def has_unresolved_company_token(text: str) -> bool:
+    """هل بقي رمز اسم الشركة حرفيًا في النص؟ (يُستعمل للتحقق قبل الإرسال)."""
+    return any(tok in (text or "") for tok in _COMPANY_TOKENS)
 
 
 # خط رسمي قريب من خط البروفايل (Tajawal من جوجل — يُحمّل في عملاء البريد الداعمة مثل Apple Mail،

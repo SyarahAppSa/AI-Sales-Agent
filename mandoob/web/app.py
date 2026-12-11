@@ -1149,6 +1149,86 @@ def marketing_campaign_feed(cid: int, user: User = Depends(require_marketing), s
     return {"status": camp.status, "counts": CM.counts(s, cid)}
 
 
+# ---------------------------------------------------------------- حملة بريدية من ملف Excel
+
+@app.get("/marketing/excel", response_class=HTMLResponse)
+def marketing_excel(cid: int = 0, request: Request = None, user: User = Depends(require_marketing),
+                    s=Depends(get_db, scope="function")):
+    """صفحة الحملة من ملف Excel: نموذج الرفع والكتابة، أو (مع cid) مراجعة الصفوف والمعاينة والإطلاق."""
+    from .. import campaigns as CM
+    from .. import excel_campaign as XL
+    from ..models import MarketingCampaign
+    from ..permissions import can as _can
+    camp = s.get(MarketingCampaign, int(cid)) if cid else None
+    if cid and camp is None:
+        _404()
+    rows = (camp.build_summary or {}).get("excel_rows", []) if camp else []
+    return render(request, "marketing_excel.html", user, s, camp=camp, rows=rows,
+                  summary=(camp.build_summary or {}) if camp else {},
+                  counts=CM.counts(s, camp.id) if camp else {},
+                  token=XL.COMPANY_TOKEN, blockers=CM.launch_blockers(s, camp) if camp else [],
+                  recs=(CM.recipients(s, camp.id, per=1000)[0] if camp else []),
+                  can_manage=_can(user, "manage_marketing_campaigns"),
+                  can_launch=_can(user, "launch_marketing_sends"), my_email=user.email)
+
+
+@app.get("/marketing/excel/template")
+def marketing_excel_template(user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import excel_campaign as XL
+    from ..xlsx import response
+    return response(XL.template_bytes(), "excel-campaign-template.xlsx")
+
+
+@app.post("/marketing/excel/upload")
+async def marketing_excel_upload(request: Request, file: UploadFile = File(...), user: User = Depends(require_marketing),
+                                 s=Depends(get_db, scope="function")):
+    _mk_need(user, "manage_marketing_campaigns")
+    from .. import excel_campaign as XL
+    from ..auth import audit
+    form = await request.form()
+    name = (form.get("name") or "حملة بريدية من ملف Excel").strip()
+    subject = (form.get("subject") or "").strip()
+    body = form.get("body") or ""
+    mark = form.get("mark_as_offer") == "on"
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        flash(request, "الملف أكبر من ١٠ ميجابايت.", "err")
+        return back("/marketing/excel")
+    try:
+        raw = XL.parse_rows(data)
+    except XL.UploadError as e:
+        flash(request, str(e), "err")
+        return back("/marketing/excel")
+    rev = XL.review(s, raw)
+    camp = XL.build_campaign(s, user, name, subject, body, rev, mark_as_offer=mark)
+    audit(s, user, "marketing_excel_upload", user, campaign=camp.id, rows=rev["total"], eligible=rev["eligible"])
+    flash(request, f"قُرئ الملف: {rev['total']} صفًا، منها {rev['eligible']} مؤهّلة للإرسال.")
+    return back(f"/marketing/excel?cid={camp.id}")
+
+
+@app.get("/marketing/excel/{cid}/preview/{send_id}", response_class=HTMLResponse)
+def marketing_excel_preview(cid: int, send_id: int, user: User = Depends(require_marketing),
+                            s=Depends(get_db, scope="function")):
+    """معاينة رسالة صف بعينه باسمه الحقيقي؛ تنبّه إذا احتاج الصف تصحيحًا (اسم فارغ/رمز باقٍ)."""
+    from .. import campaigns as CM
+    from .. import excel_campaign as XL
+    from ..models import MailAccount, MarketingCampaign, MarketingSend
+    camp = s.get(MarketingCampaign, cid) or _404()
+    send = s.get(MarketingSend, send_id)
+    if send is None or send.campaign_id != camp.id:
+        _404()
+    acct = (s.get(MailAccount, camp.mail_account_id) if camp.mail_account_id else None)
+    from ..outreach import active_account
+    acct = acct or active_account(s) or MailAccount(sender_address="sales@sayaraup.test", sender_name="سيارة آب")
+    _subject, _text, html_body = CM.render_message(camp, send, acct)
+    if XL.row_needs_correction(send.company_name, camp.subject, camp.body):
+        warn = ("<div style='background:#fde8e8;color:#9b1c1c;padding:10px;border-radius:8px;"
+                "font-family:Tahoma,Arial;direction:rtl'>⚠ هذا الصف يحتاج تصحيحًا قبل الإرسال "
+                "(اسم الشركة فارغ أو بقي رمز {اسم_الشركة}).</div>")
+        html_body = warn + html_body
+    return HTMLResponse(html_body)
+
+
 # ---- عام (بلا تسجيل دخول): إلغاء الاشتراك + صورة الحملة في البريد ----
 
 @app.get("/u/{token}", response_class=HTMLResponse)
