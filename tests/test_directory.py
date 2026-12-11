@@ -239,3 +239,24 @@ def test_web_and_social_sources_keep_trace_fallback_on_failure_daily_schedule_an
         assert n >= 1 and retry_calls and all(x.endswith(":retry") for x in retry_calls)
         assert s.scalar(select(Company).where(Company.name == "مصنع الواحة للمياه")).data_status == "complete"
         assert s.scalar(select(func.count(LeadStub.id))) == stubs_before                  # لا بحث من البداية
+
+
+def test_spent_counts_all_cost_since_start_not_only_dir_notes():
+    """ميزانية الدفعة تحسب كل تكلفة منذ بدئها (بما فيها إثراء الذكاء الاصطناعي بملاحظات غير «dir:»).
+
+    رُصد على الإنتاج أن دفعة بميزانية $12 صرفت ~$38 لأن الحارس كان يحسب «dir:» فقط.
+    """
+    from datetime import timedelta
+    from mandoob import directory as DIR
+    from mandoob.timeutil import now_utc
+    init_db()
+    with session_scope() as s:
+        r = DirectoryRun(status="running", sources=["web_search"], params={}, budget_usd=1,
+                         started_at=now_utc() - timedelta(minutes=1), log=[])
+        s.add(r)
+        s.flush()
+        rid = r.id
+    record_cost("claude", 1, 0.40, note="complete")                # إثراء — ليست «dir:» (جلسة مستقلة)
+    record_cost("claude", 1, 0.20, note="dir:web_search:harvest")
+    with session_scope() as s:
+        assert DIR._spent(s, s.get(DirectoryRun, rid)) >= 0.60      # تشمل الملاحظتين لا «dir:» وحدها

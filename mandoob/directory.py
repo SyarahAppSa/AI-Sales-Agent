@@ -538,8 +538,16 @@ def dedupe(s, stub: LeadStub) -> tuple[str, int | None]:
 # ---------------------------------------------------------------- التشغيل
 
 def _spent(s, run: DirectoryRun) -> float:
+    """التكلفة الفعلية للدفعة منذ بدئها.
+
+    يحسب كل ما سُجّل في دفتر التكلفة منذ started_at، لا فقط البنود الموسومة «dir:».
+    تكلفة الذكاء الاصطناعي (الإثراء والوكيل) تُسجَّل بملاحظات أخرى، فلو اكتفينا بـ«dir:»
+    لتجاوزت الدفعة ميزانيتها أضعافًا (رُصد: ميزانية $12 صرفت ~$38). هذا الحساب لا يُرخّي السقف أبدًا.
+    """
+    if run.started_at is None:
+        return 0.0
     return float(s.scalar(select(func.coalesce(func.sum(CostEntry.cost_usd), 0)).where(
-        CostEntry.at >= run.started_at, CostEntry.note.like("dir:%"))) or 0)
+        CostEntry.at >= run.started_at)) or 0)
 
 
 def _log(run: DirectoryRun, msg: str) -> None:
