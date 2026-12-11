@@ -50,6 +50,19 @@ async def _lifespan(_app):
 app = FastAPI(title="المندوب الذكي لسيارة اب", docs_url=None, redoc_url=None, lifespan=_lifespan)
 
 
+@app.middleware("http")
+async def _server_timing(request: Request, call_next):
+    """زمن معالجة الخادم لكل طلب في ترويسة Server-Timing (لقياس الأداء محليًا وعلى الإنتاج)."""
+    import time as _t
+    t0 = _t.perf_counter()
+    resp = await call_next(request)
+    try:
+        resp.headers["Server-Timing"] = f"app;dur={(_t.perf_counter() - t0) * 1000:.1f}"
+    except Exception:  # noqa: BLE001
+        pass
+    return resp
+
+
 class LangMiddleware:
     """لغة الطلب (الجلسة ← ملف تعريف الارتباط ← العربية) + ترجمة صفحات HTML إلى الإنجليزية عند اختيارها."""
 
