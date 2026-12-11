@@ -6,9 +6,9 @@
   <button class="wlc-skip" type="button" id="wlc-skip" aria-label="تجاوز">×</button>
   <div class="wlc-star" id="wlc-star" aria-hidden="true">
     <svg viewBox="0 0 100 100"><defs><radialGradient id="wlcg" cx="40%" cy="35%" r="75%">
-      <stop offset="0%" stop-color="#FFE9A8"/><stop offset="55%" stop-color="#F6C544"/><stop offset="100%" stop-color="#E3A81B"/>
+      <stop offset="0%" stop-color="#EDE8F5"/><stop offset="45%" stop-color="#C0B1D7"/><stop offset="100%" stop-color="#66489D"/>
     </radialGradient></defs>
-    <path d="M50 4 L61 37 L96 37 L68 58 L79 92 L50 71 L21 92 L32 58 L4 37 L39 37 Z" fill="url(#wlcg)" stroke="#C98A0C" stroke-width="1.5"/>
+    <path d="M50 4 L61 37 L96 37 L68 58 L79 92 L50 71 L21 92 L32 58 L4 37 L39 37 Z" fill="url(#wlcg)" stroke="#4B3573" stroke-width="1.5"/>
   </svg></div>
   <div class="wlc-name" id="wlc-name">{{ w.first }}</div>
   <div class="wlc-tag" id="wlc-tag">☕ ابدأ يومك</div>
@@ -24,7 +24,7 @@
 .wlc-skip{position:absolute;top:14px;left:16px;width:34px;height:34px;border:0;border-radius:50%;
   background:rgba(255,255,255,.18);color:#fff;font-size:20px;line-height:1;cursor:pointer;z-index:3}
 .wlc-star{position:absolute;left:50%;bottom:-90px;width:104px;height:104px;transform:translateX(-50%) scale(.6);
-  cursor:pointer;filter:drop-shadow(0 6px 10px rgba(227,168,27,.5));z-index:2}
+  cursor:pointer;filter:drop-shadow(0 6px 12px rgba(102,72,157,.55));z-index:2}
 .wlc-star svg{display:block;width:100%;height:100%}
 .wlc-rise{animation:wlc-rise 1.3s cubic-bezier(.22,.9,.3,1) forwards}
 @keyframes wlc-rise{
@@ -32,18 +32,18 @@
   70%{bottom:52%;transform:translateX(-50%) scale(1.05) rotate(4deg)}
   100%{bottom:52%;transform:translateX(-50%) scale(1.14) rotate(0)}}
 .wlc-swell{animation:wlc-swell .36s ease-in-out .92s 1 alternate}
-@keyframes wlc-swell{from{filter:drop-shadow(0 6px 10px rgba(227,168,27,.5))}
-  to{filter:drop-shadow(0 0 24px rgba(246,197,68,.95)) brightness(1.08);transform:translateX(-50%) scale(1.24)}}
+@keyframes wlc-swell{from{filter:drop-shadow(0 6px 12px rgba(102,72,157,.55))}
+  to{filter:drop-shadow(0 0 24px rgba(192,177,215,.95)) brightness(1.06);transform:translateX(-50%) scale(1.24)}}
 .wlc-piece{position:absolute;left:50%;top:50%;width:11px;height:15px;border-radius:2px;opacity:0;will-change:transform,opacity;z-index:1}
 .wlc-piece.emo{width:auto;height:auto;font-size:22px;line-height:1;background:transparent!important}
 .wlc-piece.cup{font-size:34px}
 .wlc-name{position:absolute;left:0;right:0;top:50%;text-align:center;transform:translateY(-50%) scale(.3);opacity:0;
-  font-size:clamp(34px,11vw,56px);font-weight:800;color:#fff;text-shadow:0 2px 16px rgba(227,168,27,.75);z-index:2}
+  font-size:clamp(34px,11vw,56px);font-weight:800;color:#fff;text-shadow:0 2px 18px rgba(102,72,157,.85);z-index:2}
 .wlc-name.pop{animation:wlc-namepop .6s cubic-bezier(.2,1.2,.3,1) forwards}
 @keyframes wlc-namepop{0%{transform:translateY(-50%) scale(.3);opacity:0}
   55%{transform:translateY(-58%) scale(1.12);opacity:1}100%{transform:translateY(-130%) scale(.92);opacity:1}}
 .wlc-tag{position:absolute;left:0;right:0;top:46%;text-align:center;opacity:0;font-size:clamp(16px,5vw,20px);
-  font-weight:700;color:#FFE9A8;text-shadow:0 2px 10px rgba(0,0,0,.5);z-index:2}
+  font-weight:700;color:#C0B1D7;text-shadow:0 2px 10px rgba(0,0,0,.5);z-index:2}
 .wlc-tag.show{animation:wlc-gshow .4s ease-out .15s forwards}
 .wlc-greet{position:absolute;left:0;right:0;top:56%;text-align:center;padding:0 24px;opacity:0;z-index:2}
 .wlc-greet.show{animation:wlc-gshow .45s ease-out forwards}
@@ -65,8 +65,8 @@
       tag=document.getElementById('wlc-tag'), greet=document.getElementById('wlc-greet'),
       btn=document.getElementById('wlc-btn'), skip=document.getElementById('wlc-skip');
   var href=box.getAttribute('data-href')||'';
-  var COLORS=["#F6C544","#E3A81B","#38BDF8","#0EA5E9","#EC4899","#22C55E","#FB923C","#8A5CD6","#FFFFFF"];
-  var EMOJIS=["🌸","🌷","🌼","🌹","✨","🎉","💫","❤️","☕","☕"];
+  var COLORS=["#66489D","#8A6DB8","#C0B1D7","#FFFFFF","#EDE8F5","#271F59"];
+  var EMOJIS=["✨","💜","🎉","💫","☕","☕"];
   var reduced=false;
   try{reduced=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
   var exploded=false, timers=[];

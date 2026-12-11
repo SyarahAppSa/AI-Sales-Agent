@@ -42,7 +42,7 @@
 
 {% macro celebrate(m) %}
 <div class="cele" id="cele" role="dialog" aria-modal="true" aria-labelledby="cele-t"><div class="pop"><div class="big">{{ m[1] }}</div><h2 id="cele-t">{{ m[2] }}</h2><p>{{ m[3] }}</p><button class="btn p" type="button" onclick="document.getElementById('cele').remove()">يلا نكمّل</button></div></div>
-<script>(function(){var b=document.getElementById('cele');if(!b)return;var c=['#643AB1','#f2c94c','#f59e0b','#34d399','#f472b6','#60a5fa'];
+<script>(function(){var b=document.getElementById('cele');if(!b)return;var c=['#66489D','#f2c94c','#f59e0b','#34d399','#f472b6','#60a5fa'];
 if(!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)){for(var i=0;i<80;i++){var d=document.createElement('i');d.className='cf';d.style.left=Math.random()*100+'vw';d.style.background=c[i%6];d.style.animationDelay=(Math.random()*1.2)+'s';d.style.animationDuration=(2.2+Math.random()*1.8)+'s';b.appendChild(d)}}
 b.addEventListener('click',function(e){if(e.target===b)b.remove()});setTimeout(function(){if(b.parentNode)b.remove()},9000)})();</script>
 {% endmacro %}

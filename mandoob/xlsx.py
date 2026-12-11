@@ -45,9 +45,10 @@ def workbook(sheets: list[tuple[str, list[str], list[list]]], title_rows: dict |
             ws.append([])
             start += 1
         ws.append(headers)
+        from .brand import HEADER_FILL, HEADER_TEXT
         for cell in ws[start]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="6941A5")
+            cell.font = Font(bold=True, color=HEADER_TEXT)      # نص أبيض على ترويسة خزامية
+            cell.fill = PatternFill("solid", fgColor=HEADER_FILL)
         for r in rows:
             ws.append([_safe(x) for x in r])
         for col in ws.columns:

@@ -1,16 +1,25 @@
 {% extends "base.html" %}{% block content %}
-<div class="top"><div><h1>التقرير اليومي</h1><p class="sub">{{ fmt_date(r.day) }}</p></div>
+<div class="report">
+<div class="top" style="padding-left:0"><div></div>
 <form method="get" class="row" style="flex:0 0 auto"><input type="date" name="day" value="{{ r.day }}"><button class="btn" style="flex:0 0 auto">عرض</button><a class="btn p" style="flex:0 0 auto" href="/daily-report.xlsx?day={{ r.day }}">تنزيل Excel</a></form></div>
+<div class="rptcover">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+    <div><h1>التقرير اليومي</h1><p class="sub">{{ fmt_date(r.day) }} — المندوب الذكي لسيارة آب</p></div>
+    <div class="logo" style="text-align:left"><div class="ar" style="color:#fff;font-size:20px;font-weight:800">سيارة آب</div><div class="en" style="color:var(--brand-pale)">syarah app</div></div>
+  </div>
+  <div class="grid g4">
+  <div class="stat"><div class="v">{{ goal_n }} <small class="muted">من {{ goal_t }}</small></div><div class="l">الهدف اليومي: منشآت جديدة مكتملة</div></div>
+  <div class="stat"><div class="v">${{ r.total_cost }}</div><div class="l">التكلفة التقديرية لليوم</div></div>
+  <div class="stat"><div class="v">{{ ('$%s' % r.cost_per_lead) if r.cost_per_lead else '—' }}</div><div class="l">تكلفة العميل المكتمل</div></div>
+  <div class="stat"><div class="v">{{ r.actions|length }}</div><div class="l">فرص تحتاج إجراء غدًا</div></div>
+  </div>
+  {% if goal_why %}<p class="small" style="margin-top:10px;color:var(--brand-pale)"><b>سبب النقص:</b> {{ goal_why }}</p>{% endif %}
+</div>
 <div class="card tablewrap"><h2>اكتشاف العملاء حسب المصدر</h2><table>
 <tr><th>المصدر</th><th>المكتشفة</th><th>الجديدة بعد استبعاد التكرار</th><th>المكتملة (هاتف + بريد)</th><th>قيد الاستكمال</th><th>التكلفة</th><th>تكلفة المنشأة المكتملة</th><th>وصل الفريق إلى المسؤول</th></tr>
 {% for x in by_src %}<tr><td><b>{{ x.source }}</b></td><td>{{ x.discovered }}</td><td>{{ x.new }}</td><td><b>{{ x.complete }}</b></td><td>{{ x.incomplete }}</td><td>${{ x.cost }}</td><td>{{ '$' ~ x.cost_per_complete if x.cost_per_complete else '—' }}</td><td>{{ x.reached_dm }}</td></tr>{% endfor %}
 <tr><td><b>المجموع</b></td><td>{{ by_src|sum(attribute='discovered') }}</td><td>{{ by_src|sum(attribute='new') }}</td><td><b>{{ by_src|sum(attribute='complete') }}</b></td><td>{{ by_src|sum(attribute='incomplete') }}</td><td>${{ by_src|sum(attribute='cost')|round(2) }}</td><td></td><td>{{ by_src|sum(attribute='reached_dm') }}</td></tr>
 </table><p class="small muted">«وصل الفريق إلى المسؤول» يُسجَّل من «تحديث المتابعة» (خانة «وصلت إلى المسؤول / صاحب القرار»)، وهو تراكمي لكل مصدر.</p></div>
-<div class="grid g4" style="margin-bottom:14px">
-<div class="stat"><div class="v">{{ goal_n }} <small class="muted">من {{ goal_t }}</small></div><div class="l">الهدف اليومي: منشآت جديدة مكتملة{% if goal_why %}<div class="small" style="margin-top:4px"><b>سبب النقص:</b> {{ goal_why }}</div>{% endif %}</div></div>
-<div class="stat"><div class="v">${{ r.total_cost }}</div><div class="l">التكلفة التقديرية لليوم</div></div>
-<div class="stat"><div class="v">{{ ('$%s' % r.cost_per_lead) if r.cost_per_lead else '—' }}</div><div class="l">تكلفة العميل المكتمل</div></div>
-<div class="stat"><div class="v">{{ r.actions|length }}</div><div class="l">فرص تحتاج إجراء غدًا (ومتأخرة)</div></div></div>
 <div class="grid g2">
 <div class="card"><h2>القطاعات التي جلبت اجتماعات وصفقات</h2><table><tr><th>القطاع</th><th>تواصلنا</th><th>ردّت</th><th>اجتماعات</th><th>صفقات</th></tr>
 {% for k,v in r.by_sector.items()|sort(attribute='1.meetings', reverse=True) %}<tr><td>{{ k }}</td><td>{{ v.contacted }}</td><td>{{ v.replied }}</td><td>{{ v.meetings }}</td><td>{{ v.won }}</td></tr>{% else %}<tr><td colspan="5" class="muted">لا توجد بيانات بعد.</td></tr>{% endfor %}</table></div>
@@ -21,5 +30,6 @@
 <p class="small muted">التكلفة حسب الخدمة: {% for k,v in r.costs.items() %}{{ k }} ${{ v }}{{ '، ' if not loop.last }}{% else %}—{% endfor %}</p></div>
 <div class="card"><h2>فرص تحتاج إجراء من الفريق غدًا</h2><table><tr><th>الشركة</th><th>الإجراء</th><th>الموعد</th><th>المسؤول</th></tr>
 {% for t in r.actions %}<tr><td><a href="/companies/{{ t.company_id }}"><span translate="no">{{ t.company.name }}</span></a></td><td>{{ t.title.split(' — ')[0] }}</td><td class="small">{{ t.window_label or fmt(t.due_at) }}</td><td>{{ t.owner.name if t.owner else '—' }}</td></tr>{% else %}<tr><td colspan="4" class="muted">لا يوجد.</td></tr>{% endfor %}</table></div>
+</div>
 </div>
 {% endblock %}
