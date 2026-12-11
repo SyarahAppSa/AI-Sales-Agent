@@ -328,6 +328,20 @@ def back(url: str) -> RedirectResponse:
     return RedirectResponse(url, status_code=303)
 
 
+def _safe_referer(request: Request, default: str = "/discover") -> str:
+    """مسار داخلي فقط من ترويسة Referer (نمنع أي إعادة توجيه لموقع خارجي)."""
+    ref = request.headers.get("referer") or ""
+    try:
+        from urllib.parse import urlparse
+        p = urlparse(ref)
+        path = p.path + (("?" + p.query) if p.query else "")
+        if path.startswith("/") and not path.startswith("//"):
+            return path
+    except Exception:
+        pass
+    return default
+
+
 def _company_visible(user: User, c: Company) -> bool:
     return user.role != "rep" or c.owner_id == user.id
 
@@ -2828,10 +2842,12 @@ async def prospecting_save(request: Request, user: User = Depends(require_manage
 @app.post("/prospecting/run")
 def prospecting_run(request: Request, batch: int = Form(0), user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from .. import prospecting as P
+    from ..goal import set_stopped
     cfg = P.get_config(s)
     if not cfg.get("campaign_id"):
         flash(request, "احفظ الإعداد أولًا", "err")
         return back("/prospecting")
+    set_stopped(s, False, by=user.email)  # «ابحث الآن» يرفع الإيقاف اليدوي السابق
     req = P.request_run(s, cfg["campaign_id"], batch or None, user.id)
     flash(request, "بدأ البحث على الخادم؛ تظهر النتائج تباعًا في «عملاء اليوم»." if req.get("by") == user.id and
           req.get("state") == "pending" else "يوجد بحث قيد التشغيل بالفعل.")
@@ -3010,7 +3026,8 @@ def discover_page(request: Request, run: Optional[int] = None, user: User = Depe
                   today_rows=today_rows, auto=auto, google_key=bool(settings.google_places_api_key),
                   google_status=__import__("mandoob.google_live", fromlist=["x"]).get_status(s),
                   today_new_complete=sum(x["complete"] for x in today_rows if x["key"] != "prospecting"),
-                  busy=busy, ACTIVITIES=ACTIVITIES, DIR_SECTORS=SECTORS, GEO_REGIONS=geo.REGIONS,
+                  busy=busy, ACTIVITIES=ACTIVITIES, DIR_SECTORS=SECTORS, GEO_REGIONS=geo.REGIONS, GEO_PLACES=geo.PLACES,
+                  stopped=__import__("mandoob.goal", fromlist=["x"]).is_stopped(s),
                   defaults=DISCOVER_DEFAULT, KIND={"works": ("ok", "يعمل"), "needs_key": ("warn", "يحتاج ربطًا (مفتاح)"),
                                                    "needs_file": ("warn", "ينتظر ملفًا"),
                                                    "blocked": ("err", "غير متاح آليًا من الخادم")})
@@ -3018,17 +3035,31 @@ def discover_page(request: Request, run: Optional[int] = None, user: User = Depe
 
 @app.post("/discover/auto")
 def discover_auto(request: Request, enabled: str = Form(""), time: str = Form("05:30"), target: int = Form(400),
-                  budget: float = Form(20), user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
-    from .. import directory as D
+                  budget: float = Form(20), region: str = Form(""), place: str = Form(""), activity: str = Form(""),
+                  user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    from .. import directory as D, geo
     from ..auth import audit
+    # نطاق البحث المجدول: مدينة محددة > منطقة كاملة > كل المملكة (الافتراضي)
+    if place and place in geo.PLACES:
+        scope = {"all": False, "regions": [], "places": [place], "exclude": []}
+        scope_label = geo.PLACES[place]["ar"]
+    elif region and region in geo.REGIONS:
+        scope = {"all": False, "regions": [region], "places": [], "exclude": []}
+        scope_label = geo.REGIONS[region]["ar"] + " (كل المنطقة)"
+    else:
+        scope = {"all": True, "regions": [], "places": [], "exclude": []}
+        scope_label = "كل مناطق المملكة"
+    activities = [activity] if (activity and activity != "__all__") else "__all__"
+    act_label = activity if activities != "__all__" else "كل الأنشطة"
     D.set_auto(s, enabled=bool(enabled), time=(time or "05:30")[:5], target_complete=max(1, min(target, 5000)),
-               budget_usd=max(1.0, min(budget, 2000.0)))
+               budget_usd=max(1.0, min(budget, 2000.0)), scope=scope, activities=activities)
     from ..goal import set_goal
     set_goal(s, max(1, min(target, 5000)), cost_cap_usd=max(1.0, min(budget, 2000.0)))  # الهدف وحد التكلفة الموحّدان
     v = D.get_auto(s)
-    audit(s, user, "directory_auto", None, **{k: v[k] for k in ("enabled", "time", "target_complete", "budget_usd")})
-    flash(request, f"البحث اليومي التلقائي {'مفعّل' if v['enabled'] else 'متوقف'}: {v['time']} — هدف {v['target_complete']} "
-                   f"— ميزانية ${v['budget_usd']:.0f}")
+    audit(s, user, "directory_auto", None, scope=scope_label, activity=act_label,
+          **{k: v[k] for k in ("enabled", "time", "target_complete", "budget_usd")})
+    flash(request, f"البحث اليومي التلقائي {'مفعّل' if v['enabled'] else 'متوقف'}: {v['time']} — "
+                   f"النطاق: {scope_label} — النشاط: {act_label} — هدف {v['target_complete']} — ميزانية ${v['budget_usd']:.0f}")
     return back("/discover")
 
 
@@ -3052,7 +3083,9 @@ def _scope_regions(form) -> dict:
 async def discover_run(request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from .. import directory as D
     from ..auth import audit
+    from ..goal import set_stopped
     form = await request.form()
+    set_stopped(s, False, by=user.email)  # «بدء البحث» يرفع الإيقاف اليدوي السابق
     halt_reason = getattr(__import__("mandoob.prospecting", fromlist=["x"]), "halt_reason", lambda: None)
     if halt_reason():
         flash(request, "البحث موقوف أو بلغ سقف الإنفاق اليومي: " + halt_reason(), "err")
@@ -3065,6 +3098,34 @@ async def discover_run(request: Request, user: User = Depends(require_manager), 
     audit(s, user, "directory_run", None, run=r.id, sources=sources, budget=budget, limit=params["stage1_limit"])
     flash(request, f"بدأت الدفعة #{r.id} على الخادم (يلتقطها العامل خلال دقيقة) — الميزانية ${budget:.2f}.")
     return back(f"/discover?run={r.id}")
+
+
+@app.post("/search/stop")
+def search_stop(request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    """«إيقاف البحث» الموحّد: يوقف الاكتشاف والتنقيب الجاري والمجدول فورًا (قبل أي خطوة جمع)."""
+    from ..goal import set_stopped
+    from ..auth import audit
+    from ..models import ProspectRun, DirectoryRun
+    set_stopped(s, True, by=user.email)
+    n = 0
+    for r in s.scalars(select(ProspectRun).where(ProspectRun.status.in_(["pending", "running"]))):
+        r.status = "stopped"; n += 1
+    for r in s.scalars(select(DirectoryRun).where(DirectoryRun.status.in_(["pending", "running"]))):
+        r.status = "stopped"; n += 1
+    audit(s, user, "search_stop", None, stopped_runs=n)
+    flash(request, f"أُوقف البحث. لن تبدأ دفعات جديدة ولن تكمل الجارية ({n} دفعة). اضغط «بدء البحث» لاستئنافه.")
+    return back(_safe_referer(request))
+
+
+@app.post("/search/resume")
+def search_resume(request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    """رفع «إيقاف البحث» اليدوي (لا يبدأ دفعة؛ استخدم «ابحث الآن» للبدء)."""
+    from ..goal import set_stopped
+    from ..auth import audit
+    set_stopped(s, False, by=user.email)
+    audit(s, user, "search_resume", None)
+    flash(request, "رُفع الإيقاف اليدوي. ابدأ دفعة من «ابحث الآن» أو فعّل البحث المجدول.")
+    return back(_safe_referer(request))
 
 
 @app.post("/discover/import")

@@ -50,9 +50,30 @@ def cost_today(s, day: date | None = None) -> float:
                                 .where(CostEntry.day == (day or riyadh_today()))) or 0), 2)
 
 
+STOP_KEY = "search_stop"
+
+
+def is_stopped(s) -> bool:
+    row = s.get(Setting, STOP_KEY)
+    return bool(row and (row.value or {}).get("stopped"))
+
+
+def set_stopped(s, stopped: bool, by: str = "") -> None:
+    from .db import utcnow
+    row = s.get(Setting, STOP_KEY)
+    val = {"stopped": bool(stopped), "by": by, "at": utcnow().isoformat()}
+    if row:
+        row.value = val
+    else:
+        s.add(Setting(key=STOP_KEY, value=val))
+    s.flush()
+
+
 def halt_reason() -> str | None:
     """يُسأل قبل كل خطوة جمع: هل نتوقف اليوم؟"""
     with session_scope() as s:
+        if is_stopped(s):
+            return "البحث موقوف يدويًا (زر «إيقاف البحث»)"
         g = get(s)
         have = achieved(s)
         if have >= int(g["target"]):

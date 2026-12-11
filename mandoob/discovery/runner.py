@@ -288,15 +288,17 @@ def _bump(run: DiscoveryRun, field: str, src: str) -> None:
 
 
 def _handle_candidate(run_id: int, cat_id: int, cand: Candidate, crawler: Crawler, day: date | None = None,
-                      scope_ids: set | None = None, searched_pid: str | None = None) -> str:
+                      scope_ids: set | None = None, searched_pid: str | None = None,
+                      require_location_proof: bool = True) -> str:
     from ..geo import PLACES, resolve_city
     if scope_ids is not None:
-        # الموقع يجب أن يثبت بعنوان منشور داخل النطاق (لا عبارة «نوصّل لكل المناطق»)
+        # الموقع يجب أن يثبت بعنوان منشور داخل النطاق (لا عبارة «نوصّل لكل المناطق»).
+        # للدليل: المدينة تأتي من بيانات مفتوحة مبنيّة (Overture) فهي إثبات الموقع، فلا نشترط location_verified.
         pid = resolve_city(cand.address or "") or resolve_city(cand.city or "")
         why = None
         if pid is None:
             why = "الموقع غير سعودي أو غير معروف في دليل الأماكن"
-        elif not getattr(cand, "location_verified", True):
+        elif require_location_proof and not getattr(cand, "location_verified", True):
             why = "لم يثبت عنوان منشور للمنشأة في هذا الموقع"
         elif pid not in scope_ids:
             why = f"خارج النطاق المختار ({PLACES[pid]['ar']})"

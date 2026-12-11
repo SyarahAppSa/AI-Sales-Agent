@@ -635,7 +635,8 @@ def _attach_refs(s, company_id: int, st: LeadStub) -> None:
                                 snippet=f"اكتشاف عملاء جدد — {SOURCES.get(st.source, {}).get('label', st.source)} — «{st.query or ''}»"[:500]))
 
 
-def _enrich_stub(sid: int, stats: dict, crawler, drun_id: int, camp_id: int, over_budget) -> None:
+def _enrich_stub(sid: int, stats: dict, crawler, drun_id: int, camp_id: int, over_budget,
+                 scope_ids: set | None = None) -> None:
     """المرحلة ٢ لمنشأة جديدة: زاحف المنصة على موقعها أولًا (بلا تكلفة ذكاء اصطناعي)، ثم الوكيل للناقص فقط."""
     from .companies import _add_contact, _refresh_preferred, is_complete, log_activity, missing_fields
     from .discovery.agent import agent_complete
@@ -657,7 +658,8 @@ def _enrich_stub(sid: int, stats: dict, crawler, drun_id: int, camp_id: int, ove
         cand.vehicle_indicator = "confirmed" if st.vehicle_hint else "unconfirmed"
         cat_id, name, city, website = cat.id, st.name, st.city, st.website
     try:
-        outcome = _handle_candidate(drun_id, cat_id, cand, crawler, riyadh_today())
+        outcome = _handle_candidate(drun_id, cat_id, cand, crawler, riyadh_today(), scope_ids=scope_ids,
+                                    require_location_proof=False)
     except Exception as e:  # noqa: BLE001
         outcome = "failed"
         log.warning("directory save failed: %s", type(e).__name__)
@@ -768,6 +770,12 @@ def run(run_id: int, crawler=None) -> None:
             sources = [x for x in sources if x not in SAVING_EXCLUDED]
             _log(r, "خرائط Google للعرض المباشر فقط ولا تُحفظ نتائجها — السجلات من المصادر المستقلة")
         p = r.params or {}
+        # نطاق صارم: عند اختيار مدن محددة (لا «كل المملكة») نرفض أي نتيجة خارجها
+        from . import geo as _geo_scope
+        _scope = p.get("scope") or {}
+        scope_ids = set(_geo_scope.scope_places(_scope)) if (_scope and not _scope.get("all")) else None
+        if scope_ids:
+            _log(r, f"نطاق صارم مفعّل: {len(scope_ids)} موقع — تُرفض النتائج خارجه")
         limit = int(p.get("stage1_limit", 30))
         target = int(p.get("target_complete") or 10 ** 6)
         if p.get("auto"):  # الدفعة اليومية: المتبقي من الهدف الموحّد بعد ما اكتمل اليوم من كل المصادر
@@ -838,7 +846,7 @@ def run(run_id: int, crawler=None) -> None:
             halted = halted or over_budget()
             if halted or completes() >= target:
                 break
-            _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget)
+            _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget, scope_ids=scope_ids)
             beat()
     # Overture: مرحلة الأسماء من البيانات المفتوحة بالنشاط والمدينة، ثم الموقع الرسمي لكل جديد
     if "overture" in sources and not (halted and free_halt()):
@@ -911,7 +919,7 @@ def run(run_id: int, crawler=None) -> None:
             for sid in new_ids:
                 if completes() >= target:
                     break
-                _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget)
+                _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget, scope_ids=scope_ids)
                 beat()
         if ov_skipped:
             beat(f"Overture: تُخطيت {ov_skipped} منشأة قرأتها دفعات سابقة (بلا عدّ ولا تكرار)")
@@ -1005,7 +1013,7 @@ def run(run_id: int, crawler=None) -> None:
                 for sid in new_ids:
                     if completes() >= target:
                         break
-                    _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget)
+                    _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget, scope_ids=scope_ids)
                     beat()
             if halted or completes() >= target or st_d["discovered"] >= limit:
                 break
@@ -1087,7 +1095,7 @@ def run(run_id: int, crawler=None) -> None:
         for sid in new_ids:  # المرحلة ٢ للجديد فقط
             if over_budget() or completes() >= target:
                 break
-            _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget)
+            _enrich_stub(sid, stats, crawler, drun_id, camp_id, over_budget, scope_ids=scope_ids)
             beat(None, k)
         halted = halted or (over_budget() if completes() < target else None)
     with session_scope() as s:

@@ -30,12 +30,29 @@
 {% for x in today_rows %}<tr><td><b>{{ x.source }}</b></td><td><b>{{ x.complete }}</b></td><td>{{ x.duplicates }}</td><td>{{ x.existing_customers }}</td><td>{{ x.incomplete }}</td><td>${{ x.cost }}</td><td>{{ '$' ~ x.cost_per_complete if x.cost_per_complete else '—' }}</td><td>{{ x.maps_refs }}</td><td>{{ x.reached_dm }}</td></tr>{% endfor %}
 </table></div>
 
-<form class="card row" method="post" action="/discover/auto" style="align-items:end"><div style="flex:1 1 220px"><b>البحث اليومي التلقائي</b><div class="small muted">من المصادر المتاحة الآن (بحث الويب، حسابات التواصل العامة، أدلة الويب، والخرائط عند ربطها) — يبدّل الأنشطة والمدن والمناطق واللغتين يوميًا، ولا ينتظر ملفات أو ربطًا.</div></div>
+<div class="card" style="border:1px solid {{ '#c0392b' if stopped else '#2a7' }}">
+  <div class="row" style="align-items:center;justify-content:space-between">
+    <div><b>إعداد مهمة البحث</b>
+      <div class="small muted">تُطبَّق هذه الحدود على البحث الفوري والمجدول والعدّ المبدئي معًا. النطاق <b>صارم</b>: لا توسّع تلقائي لمدن أو أنشطة أخرى — بحث «النقل البري بالرياض» لا يمتد إلى جدة.</div></div>
+    <div class="row" style="flex:0 0 auto;gap:8px">
+      {% if stopped %}<span class="pill err">البحث موقوف يدويًا</span>
+      <form method="post" action="/search/resume" style="margin:0"><button class="btn p">رفع الإيقاف</button></form>
+      {% else %}<span class="pill ok">البحث مسموح</span>
+      <form method="post" action="/search/stop" style="margin:0" onsubmit="this.querySelector('button').disabled=true"><button class="btn" style="background:#c0392b;color:#fff">إيقاف البحث فورًا</button></form>{% endif %}
+    </div>
+  </div>
+</div>
+
+<form class="card row" method="post" action="/discover/auto" style="align-items:end" onsubmit="this.querySelector('button[type=submit],button:not([type])').disabled=true">
+<div style="flex:1 1 200px"><b>البحث اليومي المجدول</b><div class="small muted">من المصادر المتاحة الآن (بحث الويب، حسابات التواصل العامة، أدلة الويب، والخرائط عند ربطها). تختار النطاق والنشاط بنفسك — لا يبدّلهما النظام تلقائيًا.</div></div>
 <div class="chips" style="flex:0 0 auto"><label><input type="checkbox" name="enabled" value="1" {{ 'checked' if auto.enabled }}> مفعّل</label></div>
-<div style="flex:0 0 120px"><label class="small">الوقت (الرياض)</label><input type="time" name="time" value="{{ auto.time }}"></div>
-<div style="flex:0 0 130px"><label class="small">هدف المكتملة يوميًا</label><input type="number" name="target" value="{{ auto.target_complete }}" min="1" max="5000"></div>
-<div style="flex:0 0 130px"><label class="small">الميزانية اليومية ($)</label><input type="number" name="budget" value="{{ auto.budget_usd }}" min="1" max="2000" step="1"></div>
-<div style="flex:0 0 auto"><button class="btn p">حفظ</button></div></form>
+<div style="flex:0 0 150px"><label class="small">المنطقة</label><select name="region"><option value="">كل المملكة</option>{% for rid, r in GEO_REGIONS.items() %}<option value="{{ rid }}" {{ 'selected' if rid in (auto.scope.regions or []) }}>{{ r.ar }}</option>{% endfor %}</select></div>
+<div style="flex:0 0 180px"><label class="small">المدينة (اختياري — أدق من المنطقة)</label><select name="place"><option value="">— بلا تحديد —</option>{% for rid, r in GEO_REGIONS.items() %}<optgroup label="{{ r.ar }}">{% for pid, p in GEO_PLACES.items() if p.region == rid %}<option value="{{ pid }}" {{ 'selected' if pid in (auto.scope.places or []) }}>{{ p.ar }}</option>{% endfor %}</optgroup>{% endfor %}</select></div>
+<div style="flex:0 0 190px"><label class="small">النشاط</label><select name="activity"><option value="__all__" {{ 'selected' if auto.activities == '__all__' }}>كل الأنشطة</option>{% for k, a in ACTIVITIES.items() %}<option value="{{ k }}" {{ 'selected' if auto.activities is iterable and auto.activities is not string and k in auto.activities }}>{{ a.label }}</option>{% endfor %}</select></div>
+<div style="flex:0 0 110px"><label class="small">الوقت (الرياض)</label><input type="time" name="time" value="{{ auto.time }}"></div>
+<div style="flex:0 0 120px"><label class="small">عدد شركات جديدة/يوم</label><input type="number" name="target" value="{{ auto.target_complete }}" min="1" max="5000"></div>
+<div style="flex:0 0 120px"><label class="small">سقف التكلفة اليومي ($)</label><input type="number" name="budget" value="{{ auto.budget_usd }}" min="1" max="2000" step="1"></div>
+<div style="flex:0 0 auto"><button class="btn p">حفظ المهمة المجدولة</button></div></form>
 
 <div class="card tablewrap"><h2>المصادر وحالة الوصول</h2><table>
 <tr><th>المصدر</th><th>يغطي</th><th>طريقة الوصول</th><th>الحالة</th><th>آخر فحص من الخادم</th><th>المطلوب</th></tr>
