@@ -71,6 +71,11 @@ class Settings:
     smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD"))
     # Resend (مزوّد إرسال البريد عبر HTTP API) — المفتاح سرّ يُحفظ في Render فقط، لا في الكود
     resend_api_key: str = field(default_factory=lambda: _env("RESEND_API_KEY"))
+    # Zoho ZeptoMail (إرسال معاملاتي بحجم كبير) — الرمز سرّ يُحفظ في Render فقط، لا في الكود
+    zeptomail_token: str = field(default_factory=lambda: _env("ZEPTOMAIL_TOKEN"))
+    zeptomail_api_url: str = field(default_factory=lambda: _env("ZEPTOMAIL_API_URL"))
+    # تباطؤ بين كل رسالة والتالية في عامل الإرسال (ثوانٍ) — يحمي سمعة الإرسال والإحماء
+    send_gap_seconds: str = field(default_factory=lambda: _env("SEND_GAP_SECONDS", "1.5"))
 
     # المكالمات الصوتية
     elevenlabs_api_key: str = field(default_factory=lambda: _env("ELEVENLABS_API_KEY"))

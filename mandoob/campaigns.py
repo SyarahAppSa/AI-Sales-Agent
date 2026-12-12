@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import html as _html
 import re
+import time
 
 from sqlalchemy import func, select
 
@@ -562,17 +563,31 @@ def tick() -> dict:
             select(MarketingSend.id).join(MarketingCampaign, MarketingCampaign.id == MarketingSend.campaign_id)
             .where(MarketingSend.status == "queued", MarketingCampaign.status == "sending")
             .order_by(MarketingSend.id).limit(budget)).scalars())
-    for sid in rows:
+    try:
+        gap = float(settings.send_gap_seconds or 0)
+    except (TypeError, ValueError):
+        gap = 0.0
+    for i, sid in enumerate(rows):
         _send_one(sid)
-        # نعيد قراءة النتيجة بإيجاز للإحصاء
+        if gap > 0 and i < len(rows) - 1:
+            time.sleep(gap)  # تباطؤ بين الرسائل: يحمي سمعة الإرسال ويتجنّب حظر المزوّد
     with session_scope() as s:
+        # إحصاء دقيق لنتائج هذه الدفعة (لا نفترض نجاح الكل)
+        if rows:
+            for st, n in s.execute(select(MarketingSend.status, func.count(MarketingSend.id))
+                                   .where(MarketingSend.id.in_(rows)).group_by(MarketingSend.status)):
+                if st in ("sent", "delivered"):
+                    stats["sent"] += n
+                elif st == "failed":
+                    stats["failed"] += n
+                elif st == "skipped":
+                    stats["skipped"] += n
         # إتمام الحملات التي فرغت طوابيرها
         for camp in s.scalars(select(MarketingCampaign).where(MarketingCampaign.status == "sending")):
             left = s.scalar(select(func.count(MarketingSend.id)).where(
                 MarketingSend.campaign_id == camp.id, MarketingSend.status.in_(("queued", "sending")))) or 0
             if left == 0:
                 camp.status, camp.finished_at = "done", now_utc()
-    stats["sent"] = len(rows)
     return stats
 
 

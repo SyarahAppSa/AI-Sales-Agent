@@ -71,6 +71,12 @@ class SMTPProvider:
                 return SendResult(accepted=True, provider_message_id=mid, internet_message_id=mid)
             except smtplib.SMTPAuthenticationError:
                 detail = "auth"  # كلمة السر مرفوضة — يُجرّب الاحتياطي إن وُجد
+            except smtplib.SMTPResponseException as e:
+                # ردّ الخادم (رمز + رسالة) لا يحوي بيانات دخول — نلتقطه ليُشخَّص الرفض (حدود/حظر/إلخ)
+                se = e.smtp_error
+                if isinstance(se, bytes):
+                    se = se.decode(errors="replace")
+                detail = f"{e.smtp_code} {se}"[:300]
             except (smtplib.SMTPException, OSError) as e:
                 detail = type(e).__name__  # بلا تفاصيل قد تحوي بيانات الدخول
         return SendResult(accepted=False, detail=detail)

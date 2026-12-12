@@ -21,6 +21,9 @@ def get_provider(account: MailAccount):
     if account.provider == "resend":
         from .resend import ResendProvider
         return ResendProvider(account.sender_address, account)
+    if account.provider == "zeptomail":
+        from .zeptomail import ZeptoMailProvider
+        return ZeptoMailProvider(account.sender_address, account)
     from .sandbox import SandboxProvider
     return SandboxProvider(account.sender_address)
 
