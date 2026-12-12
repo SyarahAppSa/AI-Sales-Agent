@@ -47,7 +47,7 @@ def test_four_cards_match_their_lists_and_branding():
         otp_login(c, ADMIN, "admin")
         html = c.get("/").text
         assert "<title>لوحة التحكم — المندوب الذكي لسيارة اب</title>" in html
-        assert ">المندوب الذكي<" in html and ">لسيارة اب<" in html and "سيـــارة" not in html
+        assert ">المندوب الذكي<" in html and 'syarah-logo-white.png' in html and "سيـــارة" not in html
         assert "البحث عن عملاء" in html and "حالة البحث" in html and "أداء المبيعات" in html
         assert "أحدث العملاء" in html and "متابعات الفريق" in html
         heads = re.findall(r'class="ghead"[^>]*>.*?<span class="lbl">([^<]+)</span>', html, re.S)

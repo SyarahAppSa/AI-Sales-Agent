@@ -6,6 +6,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&display=swap" rel="stylesheet">
 <meta name="theme-color" content="#66489D">
+<link rel="icon" type="image/png" href="/static/syarah-logo.png?v={{ css_v }}">
+<link rel="apple-touch-icon" href="/static/syarah-logo.png?v={{ css_v }}">
 <link rel="stylesheet" href="/static/app.css?v={{ css_v }}">
 </head>
 <body>
@@ -40,7 +42,7 @@
 <div class="layout">
 <aside class="side">
   <div class="brand">
-    <a class="logo" href="{{ '/' if user.role in ('admin','manager') else '/portal' }}"><div class="ar">المندوب الذكي</div><div class="en">لسيارة اب</div><span class="tag">{{ 'بوابة الإدارة' if user.role in ('admin','manager') else 'بوابة الموظفين' }}</span></a>
+    <a class="logo" href="{{ '/' if user.role in ('admin','manager') else '/portal' }}"><span class="logomark"><img src="/static/syarah-logo-white.png?v={{ css_v }}" alt="سيارة آب — syarah app"></span><span class="pname">المندوب الذكي</span><span class="tag">{{ 'بوابة الإدارة' if user.role in ('admin','manager') else 'بوابة الموظفين' }}</span></a>
     <button class="collapse" type="button" title="القائمة" aria-label="القائمة" onclick="if(window.matchMedia('(max-width:900px)').matches){document.body.classList.toggle('navopen')}else{document.body.classList.toggle('mini');try{localStorage.setItem('mini',document.body.classList.contains('mini')?'1':'0')}catch(e){}}">{{ icon('panel') }}</button>
   </div>
   <nav class="nav" aria-label="القائمة الرئيسية">

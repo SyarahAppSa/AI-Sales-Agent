@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}{{ 'بوابة الإدارة' if portal == 'admin' else 'بوابة الموظفين' }} — المندوب الذكي لسيارة اب{% endblock %}{% block public %}
 {% set base = '/admin/login' if portal == 'admin' else '/portal/login' %}
 <div class="login card">
-  <div class="logo"><div class="ar">المندوب الذكي</div><div class="en">لسيارة اب</div>
+  <div class="logo"><span class="logomark"><img src="/static/syarah-logo-white.png?v={{ css_v }}" alt="سيارة آب — syarah app"></span><span class="pname">المندوب الذكي</span>
   <span class="tag">{{ 'بوابة الإدارة' if portal == 'admin' else 'بوابة الموظفين' }}</span></div>
   {% if not step %}
   <form method="post" action="{{ base }}/request">

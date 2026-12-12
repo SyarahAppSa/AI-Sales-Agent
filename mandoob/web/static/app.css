@@ -21,6 +21,12 @@ a{color:var(--brand);text-decoration:none}a:hover{text-decoration:underline}
 .brand{display:flex;align-items:center;justify-content:space-between;margin:4px 8px 14px}
 .logo{line-height:1.15;text-align:right;color:var(--ink);display:block}.logo:hover{text-decoration:none}.logo .ar{font-size:24px;font-weight:800;color:var(--brand)}.logo .en{font-size:15px;font-weight:700;color:var(--muted);margin-top:2px}
 .logo .tag{display:block;font-size:12px;color:var(--muted);font-weight:400;margin-top:6px}
+/* شعار سيارة آب الرسمي داخل رأس بتدرّج بنفسجي (هوية البروفايل 2026) */
+.logo .logomark{display:block;background:linear-gradient(135deg,#1C1440 0%,#4A2E8C 55%,#7A50C8 100%);border-radius:16px;padding:18px 16px;box-shadow:0 8px 22px rgba(102,72,157,.30);text-align:center}
+.logo .logomark img{display:block;width:100%;max-width:150px;height:auto;margin:0 auto}
+.logo .pname{display:block;font-size:16px;font-weight:800;color:var(--brand);margin-top:10px;text-align:center}
+.logo .tag{text-align:center}
+.login .logo{margin-bottom:18px}
 .collapse{width:42px;height:42px;border-radius:50%;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);display:grid;place-items:center;cursor:pointer}
 .nav a{display:flex;align-items:center;gap:12px;padding:9px 14px;white-space:nowrap;border-radius:14px;color:var(--ink);margin-bottom:2px;font-weight:700;font-size:14.5px}
 .nav .grp{font-size:12px;font-weight:700;color:var(--muted);padding:14px 14px 6px;letter-spacing:.2px}
