@@ -4666,7 +4666,7 @@ async def staff_update(uid: int, request: Request, user: User = Depends(require_
     else:
         profile, scope, perms = _perm_form(form)
         u.profile, u.scope, u.perms = profile, scope, perms
-    after = {"team": u.team, "profile": u.profile, "scope": u.scope, "perms": perms, "name": u.name}
+    after = {"team": u.team, "profile": u.profile, "scope": u.scope, "perms": dict(u.perms or {}), "name": u.name}
     audit(s, user, "update_permissions", u, before=before, after=after)
     flash(request, "حُفظت الصلاحيات، وتسري فورًا على أي طلب جديد من الموظف.")
     return back(f"/staff/{uid}")

@@ -60,3 +60,22 @@ def test_granted_manager_sees_only_granted_sections():
         html = c.get("/").text
         assert 'href="/crm"' in html and "مركز التسويق الذكي" in html
         assert 'href="/staff"' not in html
+
+
+def test_owner_can_edit_and_save_manager_sections():
+    _user(ADMIN, "admin")
+    _user(MGR, "manager", perms={})
+    with session_scope() as s:
+        mid = s.query(User).filter_by(email=MGR).first().id
+    with TestClient(app) as c:
+        otp_login(c, ADMIN, "admin")
+        page = c.get(f"/staff/{mid}", follow_redirects=False)
+        assert page.status_code == 200
+        assert "صلاحيات مدير القسم" in page.text and "عملاء CRM" in page.text
+        r = c.post(f"/staff/{mid}/update", data={"name": "m", "sec_crm": "on", "marketing_center": "on"},
+                   follow_redirects=False)
+        assert r.status_code == 303
+    with session_scope() as s:
+        p = s.get(User, mid).perms or {}
+        assert p.get("sec_crm") is True and p.get("marketing_center") is True
+        assert p.get("sec_admin") is not True  # ما لم يُفعَّل يبقى مغلقًا
