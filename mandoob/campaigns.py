@@ -252,7 +252,10 @@ DEFAULT_SIGNATURE_HTML = (
     "سيارة آب")
 
 _BRAND_TAGLINE = "الحل الأمثل لإدارة أسطول مركباتك · Smart fuel management for your fleet"
-_SITE = "syarahapp.sa"
+# الموقع الرسمي الذي يزوره العميل لمعرفة المزيد
+WEBSITE_URL = "https://syarahapp.com.sa"
+WEBSITE_LABEL = "syarahapp.com.sa"
+_SITE = WEBSITE_LABEL
 # عناصر قابلة للتعديل: عرض المناسبة + التواصل عبر واتساب والرقم الموحّد
 PROMO_ON = True
 PROMO_TEXT = "🎉 خصم ٥٠٪ بمناسبة العام الجديد 2027 · 50% OFF"
@@ -306,16 +309,20 @@ def _contact_html() -> str:
     wa = (f"<a href=\"https://wa.me/{WA_NUMBER}\" style=\"display:inline-block;background:#25d366;"
           f"color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:700;"
           f"font-size:15px;\">💬 تواصل معنا عبر واتساب · Chat on WhatsApp</a>") if WA_NUMBER else ""
+    site = (f"<div style=\"margin-top:12px;\"><a href=\"{WEBSITE_URL}\" "
+            f"style=\"display:inline-block;background:{_L};color:#ffffff;text-decoration:none;"
+            f"padding:12px 24px;border-radius:10px;font-weight:700;font-size:15px;\">"
+            f"🌐 تعرّف أكثر · زيارة الموقع</a></div>") if WEBSITE_URL else ""
     num = (f"<div style=\"margin-top:12px;color:{_GREY};font-size:14px;\">الرقم الموحّد · Unified: "
            f"<a href=\"tel:{UNIFIED_NUMBER}\" style=\"color:{_L};font-weight:800;text-decoration:none;\">"
            f"{UNIFIED_NUMBER}</a></div>") if UNIFIED_NUMBER else ""
     info = (f"<div style=\"margin-top:6px;color:{_GREY};font-size:14px;\">للمعلومات · Info: "
             f"<a href=\"mailto:{INFO_EMAIL}\" style=\"color:{_L};font-weight:700;text-decoration:none;\">"
             f"{INFO_EMAIL}</a></div>") if INFO_EMAIL else ""
-    if not (wa or num or info):
+    if not (wa or site or num or info):
         return ""
     return (f"<div style=\"margin-top:26px;padding-top:20px;border-top:1px solid {_LINE};text-align:center;\">"
-            f"{wa}{num}{info}</div>")
+            f"{wa}{site}{num}{info}</div>")
 
 
 def render_campaign_html(body: str, signature_html: str, brand: str, img_html: str, unsub_url: str,

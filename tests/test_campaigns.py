@@ -265,6 +265,7 @@ def test_offer_greeting_uses_company_name_and_vip_signoff():
     assert "{اسم_الشركة}" not in html and "{company}" not in html  # لا رموز متبقّية
     assert "فريق علاقات كبار العملاء" in html and "VIP" in html     # توقيع كبار العملاء
     assert "#66489D" in html                         # لون الهوية الخزامي
+    assert "syarahapp.com.sa" in html                # زر/رابط زيارة الموقع
     assert "شركة النور" in text                       # النص الصريح أيضًا مُشخصَن
 
 
