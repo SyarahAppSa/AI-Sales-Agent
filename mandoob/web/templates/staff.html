@@ -1,7 +1,12 @@
 {% extends "base.html" %}{% block content %}
 <div class="top"><div><h1>الموظفون والصلاحيات</h1><p class="sub" style="margin:0">أضف الموظفين، وحدد ما يرونه وما يفعلونه، ووزّع العملاء عليهم. كل تغيير يسري فورًا ويُسجَّل.</p></div></div>
-<div class="card small"><b>رابط بوابة الموظفين (أرسله للجميع):</b> <span class="ltr">{{ portal_link }}</span>
-{% if not mail_ok %}<div style="color:var(--err);margin-top:6px">بريد الشركة غير مربوط: لن تصل رموز الدخول ولا الدعوات حتى تربطه من «ربط بريد الشركة».</div>{% endif %}</div>
+<div class="card"><h2 style="margin-bottom:8px">🔗 رابط دخول الموظفين</h2>
+<p class="small muted" style="margin:0 0 10px">أرسل هذا الرابط لأي موظف ليدخل ببريده الوظيفي (يصله كود دخول من ٦ أرقام على بريده).</p>
+<div class="row" style="align-items:stretch;gap:8px">
+  <input id="portalLink" class="ltr" style="text-align:left" readonly value="{{ portal_link }}" onclick="this.select()">
+  <button type="button" class="btn p" style="flex:0 0 auto" onclick="(function(b){navigator.clipboard.writeText(document.getElementById('portalLink').value).then(function(){var t=b.textContent;b.textContent='✓ نُسخ';setTimeout(function(){b.textContent=t},1500)})})(this)">نسخ الرابط</button>
+</div>
+{% if not mail_ok %}<div style="color:var(--err);margin-top:10px">⚠️ بريد الشركة غير مربوط: لن تصل رموز الدخول ولا الدعوات حتى تربطه من «ربط بريد الشركة».</div>{% endif %}</div>
 <div class="card"><details {{ 'open' if users|length < 3 }}><summary><b>إضافة موظف</b></summary>
 <form method="post" action="/staff/add" style="margin-top:12px">
   <div class="row"><div><label>الاسم</label><input name="name" required></div>
