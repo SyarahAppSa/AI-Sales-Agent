@@ -3570,10 +3570,18 @@ def ai_costs_xlsx(request: Request, period: str = "today", d_from: str = "", d_t
                     f"ai-costs-{r['from']}-{r['to']}.xlsx")
 
 
+def _safe_day(day: str):
+    """تاريخ غير صالح في ?day= لا يكسر التقرير — يعود ليوم الرياض الحالي."""
+    try:
+        return date.fromisoformat(day) if day else riyadh_today()
+    except ValueError:
+        return riyadh_today()
+
+
 @app.get("/daily-report.xlsx")
 def daily_report_xlsx(request: Request, day: str = "", user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from ..xlsx import response, workbook
-    d = date.fromisoformat(day) if day else riyadh_today()
+    d = _safe_day(day)
     r = daily_report(s, d)
     summary_rows = [["اليوم", str(r["day"])], ["شركات مكتملة جديدة", r["complete"]],
                     ["التكلفة التقديرية ($)", r["total_cost"]], ["تكلفة العميل المكتمل ($)", r["cost_per_lead"] or ""]]
@@ -3601,7 +3609,7 @@ def daily_report_xlsx(request: Request, day: str = "", user: User = Depends(requ
 def weekly_report_xlsx(request: Request, day: str = "", user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from ..reports import weekly_segments
     from ..xlsx import response, workbook
-    d = date.fromisoformat(day) if day else riyadh_today()
+    d = _safe_day(day)
     w = weekly_segments(s, d)
     rows = [[r["label"], "اختبار" if r["experiment"] else "", r["contacted"], r["interested"], r["interested_per_100"],
              r["meetings"], r["meetings_per_100"], r["won"]] for _, r in w["rows"]]
@@ -3812,8 +3820,16 @@ def _q(name):
 
 def _filters(request: Request) -> OfferFilters:
     p = request.query_params
-    d = lambda k: date.fromisoformat(p[k]) if p.get(k) else None  # noqa: E731
-    i = lambda k: int(p[k]) if p.get(k) else None  # noqa: E731
+    def d(k):  # تاريخ غير صالح لا يكسر الصفحة — يُتجاهل كما في بقية مسارات المدى
+        try:
+            return date.fromisoformat(p[k]) if p.get(k) else None
+        except ValueError:
+            return None
+    def i(k):
+        try:
+            return int(p[k]) if p.get(k) else None
+        except ValueError:
+            return None
     return OfferFilters(date_from=d("from"), date_to=d("to"), city=p.get("city") or None,
                         sector=p.get("sector") or None, campaign_id=i("campaign"), owner_id=i("owner"),
                         offer_id=i("offer"), status=p.get("status") or None, reply=p.get("reply") or None,
@@ -4376,7 +4392,7 @@ def runs(request: Request, user: User = Depends(current_user), s=Depends(get_db,
 
 @app.get("/daily-report", response_class=HTMLResponse)
 def daily_report_page(request: Request, day: str = "", user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
-    d = date.fromisoformat(day) if day else riyadh_today()
+    d = _safe_day(day)
     from ..directory import daily_by_source
     from ..goal import achieved as _ach, shortfall_reason as _why, target as _goal
     g_n, g_t = _ach(s, d), _goal(s)
@@ -4549,7 +4565,7 @@ def leads_page(request: Request, user: User = Depends(require_manager), s=Depend
 @app.get("/weekly-report", response_class=HTMLResponse)
 def weekly_report_page(request: Request, day: str = "", user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from ..reports import weekly_by_source, weekly_segments
-    d = date.fromisoformat(day) if day else riyadh_today()
+    d = _safe_day(day)
     w = weekly_segments(s, d)
     return render(request, "weekly_report.html", user, s, w=w, by_source=weekly_by_source(s, d), prev=(w["start"] - timedelta(days=7)).isoformat(),
                   next=(w["start"] + timedelta(days=7)).isoformat())
