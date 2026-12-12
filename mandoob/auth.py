@@ -237,14 +237,18 @@ def send_code_email(s, user: User, code: str, portal: str) -> bool:
     (المعطّلة) ولا يمر بطابور الإرسال."""
     from .mail import get_provider
     from .mail.base import OutgoingEmail
-    from .outreach import active_account
-    acct = active_account(s)
-    if acct is None:
+    from .outreach import active_accounts
+    accts = active_accounts(s)
+    if not accts:
         return False
     subject, text, html = login_email(user, code, portal)
-    res = get_provider(acct).send(OutgoingEmail(acct.sender_address, "المندوب الذكي لسيارة اب", user.email,
-                                                subject, text, html,
-                                                headers={"Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All"}))
+    res = None
+    for acct in accts:  # المتحقَّق أولًا؛ إن رُفض جرّب التالي كي لا يتعطّل الدخول بسبب حساب محظور
+        res = get_provider(acct).send(OutgoingEmail(acct.sender_address, "المندوب الذكي لسيارة اب", user.email,
+                                                    subject, text, html,
+                                                    headers={"Auto-Submitted": "auto-generated", "X-Auto-Response-Suppress": "All"}))
+        if res and res.accepted:
+            break
     ok = bool(res and res.accepted)
     if not ok:
         from .emergency import note_incident
@@ -259,9 +263,9 @@ def send_code_email(s, user: User, code: str, portal: str) -> bool:
 def send_invite_email(s, user: User) -> bool:
     from .mail import get_provider
     from .mail.base import OutgoingEmail
-    from .outreach import active_account
-    acct = active_account(s)
-    if acct is None:
+    from .outreach import active_accounts
+    accts = active_accounts(s)
+    if not accts:
         return False
     link = settings.public_base_url.rstrip("/") + "/portal/login"
     text = (f"مرحبًا {user.name}،\n\nأُضيف حسابك إلى بوابة الموظفين في «المندوب الذكي لسيارة اب».\n"
@@ -269,8 +273,12 @@ def send_invite_email(s, user: User) -> bool:
     html = (f"<div dir='rtl' style='font-family:Tahoma'><p>مرحبًا {user.name}،</p><p>أُضيف حسابك إلى بوابة الموظفين في "
             f"«المندوب الذكي لسيارة اب».</p><p><a href='{link}'>الدخول إلى البوابة</a></p>"
             "<p>ادخل ببريدك الوظيفي، وسيصلك رمز دخول على هذا البريد.</p></div>")
-    res = get_provider(acct).send(OutgoingEmail(acct.sender_address, "المندوب الذكي لسيارة اب", user.email,
-                                                "دعوة إلى بوابة الموظفين — المندوب الذكي لسيارة اب", text, html))
+    res = None
+    for acct in accts:
+        res = get_provider(acct).send(OutgoingEmail(acct.sender_address, "المندوب الذكي لسيارة اب", user.email,
+                                                    "دعوة إلى بوابة الموظفين — المندوب الذكي لسيارة اب", text, html))
+        if res and res.accepted:
+            break
     return bool(res and res.accepted)
 
 

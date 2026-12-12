@@ -136,6 +136,14 @@ def active_account(s: Session) -> MailAccount | None:
     return s.scalar(select(MailAccount).where(MailAccount.active.is_(True)).order_by(MailAccount.id))
 
 
+def active_accounts(s: Session) -> list[MailAccount]:
+    """كل الحسابات النشطة — المتحقَّق منها أولًا ثم بالترتيب. يُستخدم لمسار البريد المعاملاتي (أكواد الدخول/الدعوات)
+    كي لا يتعطّل الدخول إذا جرى تفعيل حساب غير متحقَّق أو محظور بأقل رقم؛ يُجرَّب التالي تلقائيًا."""
+    accts = list(s.scalars(select(MailAccount).where(MailAccount.active.is_(True)).order_by(MailAccount.id)))
+    accts.sort(key=lambda a: a.verified_at is None)  # الترتيب ثابت: المتحقَّق أولًا ثم حسب id
+    return accts
+
+
 def in_send_window(camp: Campaign) -> bool:
     now = now_riyadh()
     return now.weekday() in (camp.send_days or []) and camp.send_start_hour <= now.hour < camp.send_end_hour
