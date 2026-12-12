@@ -3990,6 +3990,50 @@ def mail_smtp(request: Request, password: str = Form(...), smtp_user: str = Form
     return back("/mail")
 
 
+@app.post("/mail/zeptomail")
+def mail_zeptomail(request: Request, token: str = Form(...), user: User = Depends(require_admin),
+                   s=Depends(get_db, scope="function")):
+    """رمز إرسال Zoho ZeptoMail: يُختم مشفّرًا على حساب zeptomail، ثم تُرسَل رسالة تحقق لبريد المدير.
+    لا يُفعّل المُرسِل الجديد (ولا يُعطّل الحالي) إلا بعد نجاح الإرسال فعليًا — فلا ينقطع إرسال رموز الدخول."""
+    from ..auth import audit
+    from ..mail.base import OutgoingEmail
+    from ..mail.zeptomail import ZeptoMailProvider
+    from ..secretbox import seal
+    from ..sender import APPROVED_ADDR, APPROVED_NAME
+    tok = (token or "").strip()
+    if not tok:
+        flash(request, "لم يُحفظ شيء: الرمز فارغ.", "err")
+        return back("/mail")
+    acct = s.scalar(select(MailAccount).where(MailAccount.provider == "zeptomail").order_by(MailAccount.id))
+    if acct is None:
+        acct = MailAccount(provider="zeptomail", sender_address=APPROVED_ADDR, sender_name=APPROVED_NAME,
+                           reply_mailbox=APPROVED_ADDR, active=False)
+        s.add(acct)
+        s.flush()
+    acct.smtp_password_enc = seal(tok)  # الرمز سرّ: يُختم ولا يُعرض أبدًا
+    acct.sender_address, acct.sender_name, acct.reply_mailbox = APPROVED_ADDR, APPROVED_NAME, APPROVED_ADDR
+    out = OutgoingEmail(to=user.email, from_addr=APPROVED_ADDR, from_name=APPROVED_NAME,
+                        subject="[تجربة ZeptoMail] سيارة آب",
+                        text="رسالة تحقق من منصة سيارة آب عبر ZeptoMail. إن وصلتك فالإرسال يعمل.",
+                        html="<p dir=\"rtl\">رسالة تحقق من منصة <b>سيارة آب</b> عبر ZeptoMail — إن وصلتك فالإرسال يعمل ✅</p>",
+                        reply_to=APPROVED_ADDR)
+    res = ZeptoMailProvider(APPROVED_ADDR, acct).send(out)
+    if not (res and res.accepted):
+        audit(s, user, "mail_secret", user, provider="zeptomail", ok=False)
+        flash(request, f"حُفظ الرمز مشفّرًا، لكن رسالة التحقق لم تُقبل: {res.detail if res else 'تعذّر الإرسال'}. "
+                       "تأكد من توثيق النطاق في ZeptoMail وصحّة الرمز. لم يتغيّر المُرسِل الحالي.", "err")
+        return back("/mail")
+    for a in s.scalars(select(MailAccount)):   # لا نُفعّل الجديد إلا بعد نجاح الإرسال أعلاه
+        a.active = (a.id == acct.id)
+    acct.verified_at = now_utc()
+    for camp in s.scalars(select(MarketingCampaign).where(MarketingCampaign.status.in_(("draft", "sending")))):
+        camp.mail_account_id = acct.id
+    audit(s, user, "mail_adopt", user, provider="zeptomail", addr=APPROVED_ADDR, ok=True)
+    flash(request, f"نجحت رسالة التحقق عبر ZeptoMail إلى {user.email} وحُفظ الرمز مشفّرًا. اعتُمد ZeptoMail مُرسِلًا "
+                   f"رسميًا لـ«{APPROVED_NAME} <{APPROVED_ADDR}>» وطُبِّق على الحملات. راجع بريدك للتأكيد النهائي.")
+    return back("/mail")
+
+
 @app.post("/mail/adopt-syarah")
 def mail_adopt_syarah(request: Request, password: str = Form(...), user: User = Depends(require_admin),
                       s=Depends(get_db, scope="function")):

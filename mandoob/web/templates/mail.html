@@ -8,10 +8,17 @@
 <form method="post" action="/mail/adopt-syarah" class="row" style="gap:8px;align-items:flex-end">
 <div style="flex:1 1 240px"><label>كلمة مرور صندوق <span class="ltr">syarahapp@mandoob.live</span></label><input name="password" type="password" required autocomplete="new-password" class="ltr" style="text-align:left"></div>
 <button class="btn p" style="flex:0 0 auto">{{ 'تحديث كلمة السر' if approved else 'اعتماد سيارة آب كمُرسِل' }}</button></form></div>
+{% set zepto = accounts|selectattr('provider','equalto','zeptomail')|list|first %}
+<div class="card" style="border:2px solid {{ 'var(--ok)' if (zepto and zepto.active) else 'var(--brand)' }};margin-bottom:14px">
+<h2 style="margin-bottom:4px">الإرسال الجماعي عبر Zoho ZeptoMail {% if zepto and zepto.active %}<span class="pill ok">مفعّل</span>{% elif zepto and zepto.smtp_password_enc %}<span class="pill warn">الرمز محفوظ — بانتظار تحقق ناجح</span>{% else %}<span class="pill">غير مفعّل</span>{% endif %}</h2>
+<p class="small muted" style="margin:0 0 8px">صناديق Zoho العادية تُمنع من التسويق الجماعي. ZeptoMail خدمة الإرسال المعاملاتي بحجم كبير وتُبقي هوية <span class="ltr">syarahapp@mandoob.live</span>. خطوتان لمرة واحدة في حسابك على ZeptoMail: <b>(1)</b> أضف نطاق <span class="ltr">mandoob.live</span> ووثّقه بسجلّي DKIM/SPF في DNS، <b>(2)</b> أنشئ Mail Agent وانسخ «Send Mail Token». ثم الصقه هنا — يُحفظ مشفّرًا، لا يظهر لأحد ولا يمرّ في أي مكان آخر. عند اللصق تُرسَل رسالة تحقق لبريدك، وإذا نجحت يُعتمد ZeptoMail تلقائيًا.</p>
+<form method="post" action="/mail/zeptomail" class="row" style="gap:8px;align-items:flex-end">
+<div style="flex:1 1 280px"><label>Send Mail Token من ZeptoMail</label><input name="token" type="password" required autocomplete="new-password" class="ltr" style="text-align:left" placeholder="Zoho-enczapikey ..."></div>
+<button class="btn p" style="flex:0 0 auto">حفظ وإرسال رسالة تحقق</button></form></div>
 <div class="grid g2">
 <div class="card"><h2>الحساب المرتبط</h2>
 {% for a in accounts %}<div style="border-bottom:1px solid var(--line);padding:8px 0">
-<b>{{ {'microsoft365':'Microsoft 365','google':'Google Workspace','smtp':'SMTP','sandbox':'صندوق تجربة محلي'}.get(a.provider, a.provider) }}</b> {% if a.active %}<span class="pill ok">نشط</span>{% else %}<span class="pill">غير نشط</span>{% endif %}
+<b>{{ {'microsoft365':'Microsoft 365','google':'Google Workspace','smtp':'SMTP','sandbox':'صندوق تجربة محلي','zeptomail':'Zoho ZeptoMail','resend':'Resend'}.get(a.provider, a.provider) }}</b> {% if a.active %}<span class="pill ok">نشط</span>{% else %}<span class="pill">غير نشط</span>{% endif %}
 <div class="small">المرسل: {{ a.sender_name }} &lt;<span class="ltr">{{ a.sender_address }}</span>&gt; — الردود: <span class="ltr">{{ a.reply_mailbox or a.sender_address }}</span></div>
 <div class="small muted">آخر مزامنة: {{ fmt(a.last_sync_at) if a.last_sync_at else 'لم تتم' }}</div></div>{% else %}<p class="muted">لم يُربط بريد بعد.</p>{% endfor %}
 {% for a in accounts if a.active and a.provider == 'smtp' %}<form method="post" action="/mail/smtp" style="margin-top:12px;border:1px solid var(--line);border-radius:14px;padding:14px">

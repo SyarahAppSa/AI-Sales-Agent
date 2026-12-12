@@ -93,6 +93,17 @@ def test_missing_token_fails_clean(monkeypatch):
     assert "ZEPTOMAIL_TOKEN" in res.detail
 
 
+def test_sealed_account_token_preferred_over_env(captured, monkeypatch):
+    from types import SimpleNamespace
+
+    from mandoob.secretbox import seal
+    monkeypatch.setattr(settings, "zeptomail_token", "ENVTOKEN", raising=False)
+    monkeypatch.setattr(settings, "zeptomail_api_url", "", raising=False)
+    acct = SimpleNamespace(smtp_password_enc=seal("SEALEDTOKEN"))
+    ZeptoMailProvider("x@mandoob.live", acct).send(_msg())
+    assert captured["headers"]["Authorization"] == "Zoho-enczapikey SEALEDTOKEN"
+
+
 def test_api_error_surfaces_detail(captured, monkeypatch):
     monkeypatch.setattr(settings, "zeptomail_token", "T", raising=False)
     monkeypatch.setattr(settings, "zeptomail_api_url", "", raising=False)

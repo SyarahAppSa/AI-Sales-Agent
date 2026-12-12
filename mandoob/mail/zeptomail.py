@@ -24,6 +24,16 @@ class ZeptoMailProvider:
         self.account = account
 
     def _key(self) -> str:
+        # الأفضلية لرمز محفوظ مختومًا على الحساب (يُدخَل من نموذج المنصة الآمن)، ثم متغيّر البيئة
+        a = self.account
+        if a is not None and getattr(a, "smtp_password_enc", None):
+            from ..secretbox import unseal
+            try:
+                tok = unseal(a.smtp_password_enc)
+                if tok:
+                    return tok
+            except Exception:  # noqa: BLE001
+                pass
         return settings.zeptomail_token
 
     def _url(self) -> str:
