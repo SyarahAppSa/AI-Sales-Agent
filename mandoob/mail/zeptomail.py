@@ -80,14 +80,19 @@ class ZeptoMailProvider:
         try:
             j = r.json()
             err = j.get("error") if isinstance(j, dict) else None
+            parts: list[str] = []
             if isinstance(err, dict):
-                detail = err.get("message") or err.get("details") or ""
-                if not detail and err.get("sub_code"):
-                    detail = str(err.get("sub_code"))
-            detail = detail or (j.get("message") if isinstance(j, dict) else "") or r.text[:300]
+                if err.get("message"):
+                    parts.append(str(err["message"]))
+                for d in (err.get("details") or []):
+                    if isinstance(d, dict) and d.get("message"):
+                        parts.append(str(d["message"]))          # يكشف السبب الدقيق (مثل: تجاوز حد الحساب التجريبي)
+                if not parts and err.get("sub_code"):
+                    parts.append(str(err["sub_code"]))
+            detail = " — ".join(parts) or (j.get("message") if isinstance(j, dict) else "") or r.text[:300]
         except Exception:  # noqa: BLE001
             detail = r.text[:300]
-        return SendResult(accepted=False, detail=f"ZeptoMail {r.status_code}: {str(detail)[:300]}")
+        return SendResult(accepted=False, detail=f"ZeptoMail {r.status_code}: {str(detail)[:400]}")
 
     # غير مستخدمة للحملات (الإرسال فقط) — تُبقي التوافق مع واجهة المزوّد
     def fetch_new(self, cursor: dict):

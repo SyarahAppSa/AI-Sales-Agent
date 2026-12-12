@@ -112,3 +112,16 @@ def test_api_error_surfaces_detail(captured, monkeypatch):
     assert res.accepted is False
     assert "ZeptoMail 400" in res.detail
     assert "domain not verified" in res.detail
+
+
+def test_api_error_includes_detail_messages(captured, monkeypatch):
+    """403 مع details متعددة (مثل تجاوز الحد التجريبي) يُظهر السبب الدقيق لا «Request Denied» وحدها."""
+    monkeypatch.setattr(settings, "zeptomail_token", "T", raising=False)
+    monkeypatch.setattr(settings, "zeptomail_api_url", "", raising=False)
+    captured["resp"] = _FakeResp(403, {"error": {"message": "Request Denied", "details": [
+        {"code": "SM_133", "message": "Trial mail sending limit exceeded"},
+        {"code": "SMI_115", "message": "Per day limit exhausted, try after some time."}]}})
+    res = ZeptoMailProvider("x@mandoob.live").send(_msg())
+    assert res.accepted is False
+    assert "ZeptoMail 403" in res.detail
+    assert "Trial mail sending limit exceeded" in res.detail and "Per day limit exhausted" in res.detail
