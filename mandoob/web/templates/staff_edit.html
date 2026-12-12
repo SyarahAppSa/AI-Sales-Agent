@@ -10,7 +10,14 @@
   {% include "_perm_fields.html" %}
   <button class="btn p">حفظ — يسري فورًا</button>
 </form></div>
-{% else %}<div class="card"><h2>حساب إدارة</h2><p class="small">حسابات الإدارة ترى كل العملاء والتقارير.</p></div>{% endif %}
+{% elif u.role == 'manager' %}
+<div class="card"><h2>صلاحيات مدير القسم</h2>
+<form method="post" action="/staff/{{ u.id }}/update">
+  <div class="row"><div><label>الاسم</label><input name="name" value="{{ u.name }}"></div><div><label>الفريق</label><input name="team" value="{{ u.team or '' }}"></div></div>
+  {% include "_manager_perms.html" %}
+  <button class="btn p">حفظ — يسري فورًا</button>
+</form></div>
+{% else %}<div class="card"><h2>حساب المالك</h2><p class="small">هذا حسابك كمدير للمنصة — يرى كل شيء دائمًا ولا يُقيَّد.</p></div>{% endif %}
 <div class="card"><h2>{{ 'إيقاف الحساب' if u.active else 'إعادة التفعيل' }}</h2>
 {% if u.active %}<form method="post" action="/staff/{{ u.id }}/deactivate" onsubmit="return confirm('إيقاف الحساب وإغلاق جلساته المفتوحة؟')">
   <p class="small">يُغلق الإيقاف جلساته المفتوحة فورًا، ويُلغي رموز الدخول المعلقة. لديه {{ assigned|length }} عميل و{{ open_tasks }} متابعة مفتوحة.</p>

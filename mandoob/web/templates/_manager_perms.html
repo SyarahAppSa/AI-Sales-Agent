@@ -1,0 +1,13 @@
+{# صلاحيات «مدير القسم»: يبدأ مغلقًا، والمالك يحدّد ما يراه. u = المدير #}
+<p class="small muted" style="margin:0 0 10px">مدير القسم لا يرى أي قسم إلا ما تفعّله هنا. اللوحة الرئيسية والتنبيهات متاحة دائمًا. تسري التغييرات فورًا.</p>
+<div class="field"><label>الأقسام التي يراها في القائمة</label><div class="chips">
+{% for k in MANAGER_SECTION_KEYS %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ SECTION_PERMS[k] }}</label>{% endfor %}
+<label><input type="checkbox" name="marketing_center" {{ 'checked' if u and (u.perms or {}).get('marketing_center') }}> {{ SECTION_PERMS['marketing_center'] }}</label>
+<label><input type="checkbox" name="emergency" {{ 'checked' if u and (u.perms or {}).get('emergency') }}> لوحة الطوارئ</label>
+</div></div>
+{% if DOC_PERMS %}<div class="field"><label>العقود وعروض الأسعار (تبدأ مغلقة — تُمنح كل صلاحية بشكل مستقل)</label><div class="chips">
+{% for k, v in DOC_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}
+</div></div>{% endif %}
+{% if SECURITY_PERMS %}<div class="field"><label>🛡️ مركز الرقابة والأمن الرقمي (حساسة جدًا — امنحها بحذر)</label><div class="chips">
+{% for k, v in SECURITY_PERMS.items() %}<label><input type="checkbox" name="{{ k }}" {{ 'checked' if u and (u.perms or {}).get(k) }}> {{ v }}</label>{% endfor %}
+</div></div>{% endif %}

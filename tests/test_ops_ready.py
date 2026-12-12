@@ -190,6 +190,7 @@ def test_team_report_visible_only_to_owner_and_named_viewers():
             m = User(name="مدير غير مخوّل للفحص", email="ops.mgr@x.example", role="manager", password_hash="x",
                      profile="team_lead", scope="team")
             s.add(m)
+        m.perms = {"sec_reports": True}  # يرى قسم التقارير، لكن تقرير الفريق محكوم بقائمة المشاهدين وحدها
         TR.put_cfg(s, viewers=[])
     with TestClient(app) as cl:
         otp_login(cl, "ops.mgr@x.example", "admin")

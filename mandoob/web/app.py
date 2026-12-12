@@ -63,6 +63,27 @@ async def _server_timing(request: Request, call_next):
     return resp
 
 
+@app.middleware("http")
+async def _enforce_sections(request: Request, call_next):
+    """فرض صلاحيات الأقسام على مدراء الأقسام مركزيًا: المالك يمرّ دائمًا؛ المدير لا يصل قسمًا
+    لم يُمنح صلاحيته (يُعاد للوحة التحكم برسالة). لا يمسّ تسجيل الدخول ولا اللوحة ولا المندوبين."""
+    try:
+        sess = request.session
+    except Exception:  # noqa: BLE001 — قبل تحميل جلسة (مسارات ثابتة مثلًا)
+        return await call_next(request)
+    if request.method in ("GET", "POST") and sess.get("portal") == "admin" and sess.get("uid"):
+        from .. import sections as SECT
+        perm = SECT.section_for_path(request.url.path)
+        if perm:
+            with session_scope() as s:
+                u = _session_user(request, s, "admin")
+                if u is not None and u.role == "manager" and not SECT.allowed(u, perm):
+                    sess["flash"] = {"kind": "err",
+                                     "msg": "ليس لديك صلاحية لهذا القسم — راجع مدير المنصة لمنحك إياه."}
+                    return RedirectResponse("/", status_code=303)
+    return await call_next(request)
+
+
 class LangMiddleware:
     """لغة الطلب (الجلسة ← ملف تعريف الارتباط ← العربية) + ترجمة صفحات HTML إلى الإنجليزية عند اختيارها."""
 
@@ -297,7 +318,15 @@ def render(request: Request, name: str, user: User | None, s=None, **ctx):
                                                       "can_contract_view": _can_doc_view(user, "contract"),
                                                       "can_quote_view": _can_doc_view(user, "quote"),
                                                       "sender_warn": sender_warn,
+                                                      "sec_nav": _sec_nav(user),
                                                       "path": request.url.path, **ctx})
+
+
+def _sec_nav(user) -> dict:
+    if user is None:
+        return {}
+    from .. import sections as SECT
+    return SECT.nav_flags(user)
 
 
 def _can_doc_view(user, kind) -> bool:
@@ -329,8 +358,8 @@ def _can_security(user) -> bool:
 def _can_marketing(user) -> bool:
     if user is None:
         return False
-    from ..permissions import can as _can
-    return _can(user, "marketing_center")
+    from .. import sections as SECT
+    return SECT.allowed(user, "marketing_center")
 
 
 def _sec_policy_flags(s, user) -> dict:
@@ -813,8 +842,8 @@ async def security_enrich(request: Request, s=Depends(get_db, scope="function"))
 # ---------------------------------------------------------------- مركز التسويق الذكي (AI Marketing Center)
 
 def require_marketing(user: User = Depends(current_user)) -> User:
-    from ..permissions import can as _can
-    if not _can(user, "marketing_center"):
+    from .. import sections as SECT
+    if not SECT.allowed(user, "marketing_center"):
         raise HTTPException(403, "مركز التسويق الذكي لمن يملك صلاحية التسويق فقط")
     return user
 
@@ -4542,6 +4571,16 @@ def _perm_form(form) -> tuple[str, str, dict]:
     return "custom" if form.get("customize") else profile, scope, perms
 
 
+def _manager_perm_form(form) -> dict:
+    """صلاحيات مدير القسم: أقسام القائمة + الطوارئ + مراكز التسويق/الأمن + العقود — تبدأ مغلقة.
+    يرى كل العملاء في الأقسام الممنوحة (scope=all)، فلا نقرأ صلاحيات المندوب التفصيلية."""
+    from ..docs import doc_perms
+    from ..permissions import MARKETING_PERMS, SECURITY_PERMS
+    from .. import sections as SECT
+    keys = list(SECT.MANAGER_SECTION_KEYS) + ["emergency"] + list(MARKETING_PERMS) + list(SECURITY_PERMS) + list(doc_perms())
+    return {k: form.get(k) == "on" for k in keys}
+
+
 @app.get("/staff", response_class=HTMLResponse)
 def staff_page(request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
     from ..models import AuditLog
@@ -4570,8 +4609,12 @@ async def staff_add(request: Request, user: User = Depends(require_manager), s=D
     if s.scalar(select(User.id).where(User.email == email)):
         flash(request, "هذا البريد مسجل مسبقًا", "err")
         return back("/staff")
-    profile, scope, perms = _perm_form(form)
     role = "manager" if form.get("portal") == "admin" and user.role == "admin" else "rep"
+    if role == "manager":
+        # مدير جديد يبدأ مغلقًا تمامًا — المالك يمنحه الأقسام من صفحته
+        profile, scope, perms = "custom", "all", {}
+    else:
+        profile, scope, perms = _perm_form(form)
     u = User(name=name, email=email, team=(form.get("team") or "").strip() or None, role=role, profile=profile,
              scope=scope, perms=perms, password_hash=hash_password(os.urandom(16).hex()), created_by=user.id)
     s.add(u)
@@ -4598,11 +4641,12 @@ def staff_edit(uid: int, request: Request, q: str = "", user: User = Depends(req
     open_tasks = s.scalar(select(func.count(Task.id)).where(Task.owner_id == uid, Task.status == "open")) or 0
     from ..permissions import MARKETING_PERMS, SECURITY_PERMS
     from .. import security as SEC
+    from .. import sections as SECT
     return render(request, "staff_edit.html", user, s, u=u, assigned=assigned, found=found, q=q, colleagues=colleagues,
                   audit_rows=audit_rows, open_tasks=open_tasks, PROFILES=PROFILES, SCOPES=SCOPES,
                   DATA_PERMS=DATA_PERMS, ACTION_PERMS=ACTION_PERMS,
                   DOC_PERMS=__import__('mandoob.docs', fromlist=['x']).doc_perms(), SECURITY_PERMS=SECURITY_PERMS,
-                  MARKETING_PERMS=MARKETING_PERMS,
+                  MARKETING_PERMS=MARKETING_PERMS, SECTION_PERMS=SECT.SECTION_PERMS, MANAGER_SECTION_KEYS=SECT.MANAGER_SECTION_KEYS,
                   sec_devices=SEC.devices_of(s, uid), sec_sessions=[x for x in SEC.active_sessions(s) if x["user_id"] == uid])
 
 
@@ -4614,10 +4658,14 @@ async def staff_update(uid: int, request: Request, user: User = Depends(require_
         raise HTTPException(403)
     form = await request.form()
     before = {"team": u.team, "profile": u.profile, "scope": u.scope, "perms": dict(u.perms or {}), "name": u.name}
-    profile, scope, perms = _perm_form(form)
     u.name = (form.get("name") or u.name).strip()
     u.team = (form.get("team") or "").strip() or None
-    u.profile, u.scope, u.perms = profile, scope, perms
+    if u.role == "manager":
+        # مدير القسم: صلاحيات الأقسام فقط، ويرى كل العملاء في الأقسام الممنوحة
+        u.profile, u.scope, u.perms = "custom", "all", _manager_perm_form(form)
+    else:
+        profile, scope, perms = _perm_form(form)
+        u.profile, u.scope, u.perms = profile, scope, perms
     after = {"team": u.team, "profile": u.profile, "scope": u.scope, "perms": perms, "name": u.name}
     audit(s, user, "update_permissions", u, before=before, after=after)
     flash(request, "حُفظت الصلاحيات، وتسري فورًا على أي طلب جديد من الموظف.")
