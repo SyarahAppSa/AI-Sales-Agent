@@ -462,15 +462,30 @@ def _log_test(campaign: MarketingCampaign, to_email: str, ok: bool, detail: str)
     campaign.build_summary = bs
 
 
+INLINE_IMG_CID = "offerimg@syarahapp"  # معرّف الصورة المضمّنة داخل رسالة العرض
+
+
 def _build_email(s, campaign, acct, to_email, subject, text, html_body) -> OutgoingEmail:
     data = name = mime = None
+    inline_bytes = inline_mime = None
     if campaign.image_mode == "attach" and campaign.image_attachment_id:
         att = s.get(Attachment, campaign.image_attachment_id)
         if att:
             data, name, mime = att.read_bytes(), att.filename, att.mime_type
+    elif campaign.image_mode == "inline" and campaign.image_attachment_id:
+        # تضمين الصورة داخل الرسالة (CID) بدل الرابط الخارجي الذي يحجبه Outlook افتراضيًا
+        att = s.get(Attachment, campaign.image_attachment_id)
+        if att:
+            inline_bytes = att.read_bytes()
+            inline_mime = att.mime_type or "image/jpeg"
+            # استبدال مصدر الصورة الخارجي في الـ HTML بمرجع CID
+            html_body = re.sub(rf'src="[^"]*campaign-image/{campaign.image_attachment_id}[^"]*"',
+                               f'src="cid:{INLINE_IMG_CID}"', html_body)
     return OutgoingEmail(from_addr=acct.sender_address, from_name=acct.sender_name, to=to_email, subject=subject,
                          text=text, html=html_body, reply_to=acct.reply_mailbox or None,
                          attachment_name=name, attachment_bytes=data, attachment_mime=mime or "application/octet-stream",
+                         inline_image_bytes=inline_bytes, inline_image_mime=inline_mime or "image/jpeg",
+                         inline_image_cid=(INLINE_IMG_CID if inline_bytes else None),
                          headers={"X-Mandoob-Campaign": str(campaign.id or 0)})
 
 

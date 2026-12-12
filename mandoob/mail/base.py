@@ -20,6 +20,10 @@ class OutgoingEmail:
     attachment_name: str | None = None
     attachment_bytes: bytes | None = None
     attachment_mime: str = "application/pdf"
+    # صورة مضمّنة داخل الرسالة (CID) — تظهر في Outlook/Gmail دون «تنزيل الصور»
+    inline_image_bytes: bytes | None = None
+    inline_image_mime: str = "image/jpeg"
+    inline_image_cid: str | None = None
     in_reply_to: str | None = None
     references: str | None = None
     thread_id: str | None = None
@@ -90,6 +94,12 @@ def build_mime(msg: OutgoingEmail) -> EmailMessage:
         m[k] = v
     m.set_content(msg.text)
     m.add_alternative(msg.html, subtype="html")
+    # صورة مضمّنة (CID): تُربط بجزء الـ HTML كـ multipart/related فتظهر مباشرة
+    if msg.inline_image_bytes is not None and msg.inline_image_cid:
+        maintype, subtype = (msg.inline_image_mime or "image/jpeg").split("/", 1)
+        html_part = m.get_payload()[-1]
+        cid = msg.inline_image_cid.strip("<>")
+        html_part.add_related(msg.inline_image_bytes, maintype=maintype, subtype=subtype, cid=f"<{cid}>")
     if msg.attachment_bytes is not None and msg.attachment_name:
         maintype, subtype = msg.attachment_mime.split("/", 1)
         m.add_attachment(msg.attachment_bytes, maintype=maintype, subtype=subtype, filename=msg.attachment_name)

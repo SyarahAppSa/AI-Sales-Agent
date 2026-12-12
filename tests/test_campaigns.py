@@ -269,6 +269,30 @@ def test_offer_greeting_uses_company_name_and_vip_signoff():
     assert "شركة النور" in text                       # النص الصريح أيضًا مُشخصَن
 
 
+def test_offer_image_embedded_inline_cid():
+    """صورة العرض تُضمّن داخل الرسالة (CID) لا كرابط خارجي — فتظهر في Outlook دون «تنزيل الصور»."""
+    from mandoob import campaigns as CP
+    from mandoob.mail.base import build_mime
+    from mandoob.models import Attachment, MailAccount, MarketingCampaign
+    _set_engine(True, 100)
+    with session_scope() as s:
+        att = Attachment(title="banner", filename="promo.jpg", data=b"\xff\xd8\xff\xe0JPEGDATA",
+                         size_bytes=12, sha256="abc123", mime_type="image/jpeg")
+        s.add(att); s.flush()
+        acct = s.scalar(select(MailAccount)) or MailAccount(provider="sandbox", sender_address="s@x.test", sender_name="سيارة آب")
+        camp = CP.create_campaign(s, _owner(s), f"{TAG}-img", [])
+        camp.subject, camp.body = "عرض", "مرحبًا"
+        camp.image_attachment_id, camp.image_mode = att.id, "inline"
+        s.flush()
+        _subj, _text, html = CP.render_message(camp, MarketingSend(campaign_id=camp.id, company_id=0,
+                                               company_name="ش", email="a@b.test"), acct)
+        out = CP._build_email(s, camp, acct, "a@b.test", "عرض", "t", html)
+        assert out.inline_image_bytes and out.inline_image_cid == CP.INLINE_IMG_CID
+        assert f"cid:{CP.INLINE_IMG_CID}" in out.html and "campaign-image/" not in out.html
+        mime = build_mime(out)
+        assert any(p.get_content_type() == "image/jpeg" for p in mime.walk())  # الصورة مضمّنة فعلًا
+
+
 def test_draft_then_attach_and_imageonly():
     """تجهيز مسودّة فارغة، صورة فقط (بلا نص)، ثم إضافة الشركات بنفس العرض."""
     from mandoob.models import Attachment
