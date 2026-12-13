@@ -8,6 +8,9 @@ from __future__ import annotations
 
 APPROVED_NAME = "سيارة آب"
 APPROVED_ADDR = "syarahapp@mandoob.live"
+# العناوين الرسمية المعتمدة للإرسال للعملاء. يضاف إليها نطاق التسويق الموثّق على Resend
+# (send.mandoob.live) الذي اعتمده المالك للحملات؛ أي عنوان خارجها يبقى ممنوعًا بالبوّابة.
+APPROVED_ADDRS = {APPROVED_ADDR, "offers@send.mandoob.live"}
 
 
 def norm(addr: str | None) -> str:
@@ -15,8 +18,8 @@ def norm(addr: str | None) -> str:
 
 
 def is_approved(acct) -> bool:
-    """هل هوية حساب البريد هي المُرسِل الرسمي المعتمد؟"""
-    return bool(acct) and norm(getattr(acct, "sender_address", "")) == APPROVED_ADDR
+    """هل هوية حساب البريد ضمن المُرسِلين الرسميين المعتمدين؟"""
+    return bool(acct) and norm(getattr(acct, "sender_address", "")) in APPROVED_ADDRS
 
 
 def customer_send_block(acct) -> str | None:

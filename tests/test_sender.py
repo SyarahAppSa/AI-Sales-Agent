@@ -51,6 +51,11 @@ def test_is_approved_and_block_reason():
     assert customer_send_block(good) is None
     assert customer_send_block(None)
     assert APPROVED_ADDR in customer_send_block(bad)
+    # نطاق التسويق الموثّق على Resend معتمد أيضًا؛ عنوان عشوائي يبقى ممنوعًا
+    resend = types.SimpleNamespace(sender_address="Offers@Send.Mandoob.Live")
+    assert is_approved(resend) and customer_send_block(resend) is None
+    other = types.SimpleNamespace(sender_address="random@elsewhere.com")
+    assert not is_approved(other) and customer_send_block(other)
 
 
 def test_auth_failure_detection():
