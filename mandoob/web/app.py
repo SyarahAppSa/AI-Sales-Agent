@@ -1021,6 +1021,31 @@ def MK_SEGMENTS():
     return MK.SEGMENTS
 
 
+@app.get("/marketing/sent", response_class=HTMLResponse)
+def marketing_sent(request: Request, q: str = "", campaign: int = 0, page: int = 1,
+                   user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    """تقرير «من أرسلنا لهم»: أسماء الشركات والإيميلات التي أُرسلت لها الحملات فعلًا."""
+    from .. import campaigns as CM
+    rows, total = CM.sent_log(s, campaign_id=campaign, q=q, page=max(1, page), per=50)
+    pages = max(1, (total + 49) // 50)
+    return render(request, "marketing_sent.html", user, s, rows=rows, total=total, q=q,
+                  campaign=campaign, page=max(1, page), pages=pages, campaigns=CM.list_campaigns(s, 100))
+
+
+@app.get("/marketing/sent.xlsx")
+def marketing_sent_xlsx(request: Request, q: str = "", campaign: int = 0,
+                        user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    from .. import campaigns as CM
+    from ..timeutil import fmt as _fmt
+    from ..xlsx import response, workbook
+    data = CM.sent_log_all(s, campaign_id=campaign, q=q)
+    headers = ["الشركة", "البريد الإلكتروني", "الحالة", "تاريخ الإرسال", "الحملة"]
+    st_ar = {"sent": "أُرسلت", "delivered": "سُلّمت"}
+    rows = [[r["company"], r["email"], st_ar.get(r["status"], r["status"]),
+             _fmt(r["sent_at"]) if r["sent_at"] else "", r["campaign"]] for r in data]
+    return response(workbook([("من أرسلنا لهم", headers, rows)]), "marketing-sent.xlsx")
+
+
 @app.post("/marketing/campaign/draft")
 async def marketing_campaign_draft(request: Request, user: User = Depends(require_marketing),
                                    s=Depends(get_db, scope="function")):

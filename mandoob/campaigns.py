@@ -13,7 +13,7 @@ import html as _html
 import re
 import time
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from . import marketing as MK
 from .brand import hexcolor as _hx
@@ -683,3 +683,38 @@ def recipients(s, campaign_id: int, status: str = "", page: int = 1, per: int = 
 
 def list_campaigns(s, limit: int = 50) -> list[MarketingCampaign]:
     return list(s.scalars(select(MarketingCampaign).order_by(MarketingCampaign.id.desc()).limit(limit)))
+
+
+# ---------------------------------------------------------------- سجلّ المُرسَل إليهم (أسماء الشركات والإيميلات)
+
+SENT_STATUSES = ("sent", "delivered")
+
+
+def _sent_log_query(campaign_id: int = 0, q: str = ""):
+    """استعلام رسائل الحملات التي أُرسلت فعلًا (sent/delivered)، مع اسم الحملة."""
+    sel = (select(MarketingSend, MarketingCampaign.name)
+           .join(MarketingCampaign, MarketingCampaign.id == MarketingSend.campaign_id)
+           .where(MarketingSend.status.in_(SENT_STATUSES)))
+    if campaign_id:
+        sel = sel.where(MarketingSend.campaign_id == campaign_id)
+    if q:
+        like = f"%{q.strip()}%"
+        sel = sel.where(or_(MarketingSend.company_name.ilike(like), MarketingSend.email.ilike(like)))
+    return sel
+
+
+def sent_log(s, campaign_id: int = 0, q: str = "", page: int = 1, per: int = 50):
+    """صفحة من سجلّ المُرسَل إليهم (الأحدث أولًا) + الإجمالي. للعرض في قسم المسوّق."""
+    sel = _sent_log_query(campaign_id, q)
+    total = s.scalar(select(func.count()).select_from(sel.subquery())) or 0
+    rows = s.execute(sel.order_by(MarketingSend.sent_at.desc().nullslast(), MarketingSend.id.desc())
+                     .limit(per).offset(max(0, (page - 1) * per))).all()
+    return [{"company": r[0].company_name, "email": r[0].email, "status": r[0].status,
+             "sent_at": r[0].sent_at, "campaign": r[1], "campaign_id": r[0].campaign_id} for r in rows], total
+
+
+def sent_log_all(s, campaign_id: int = 0, q: str = "", limit: int = 50000):
+    """كل سجلّ المُرسَل إليهم (للتصدير إلى Excel)."""
+    sel = _sent_log_query(campaign_id, q).order_by(MarketingSend.sent_at.desc().nullslast(), MarketingSend.id.desc()).limit(limit)
+    return [{"company": r[0].company_name, "email": r[0].email, "status": r[0].status,
+             "sent_at": r[0].sent_at, "campaign": r[1]} for r in s.execute(sel).all()]

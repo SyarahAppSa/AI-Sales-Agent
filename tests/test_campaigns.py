@@ -404,3 +404,56 @@ def test_web_flow_create_edit_preview():
         pv = c.get(f"/marketing/campaign/{cid}/preview")
         assert pv.status_code == 200 and "إلغاء" in pv.text and "نص" in pv.text
         assert c.get("/marketing").status_code == 200
+
+
+def test_sent_log_lists_only_sent_with_filters():
+    """سجلّ «من أرسلنا لهم» يسرد المُرسَل/المُسلَّم فقط، ويبحث بالاسم/البريد ويفلتر بالحملة."""
+    with session_scope() as s:
+        camp = MarketingCampaign(name=f"{TAG}-سجل", status="sending", subject="x", body="y",
+                                 created_by_name="t")
+        s.add(camp); s.flush()
+        from mandoob.timeutil import now_utc
+        s.add_all([
+            MarketingSend(campaign_id=camp.id, company_id=1, company_name=f"{TAG}-شركة ألفا",
+                          email="alpha@cmptest.example", status="sent", sent_at=now_utc()),
+            MarketingSend(campaign_id=camp.id, company_id=2, company_name=f"{TAG}-شركة بيتا",
+                          email="beta@cmptest.example", status="delivered", sent_at=now_utc()),
+            MarketingSend(campaign_id=camp.id, company_id=3, company_name=f"{TAG}-شركة غاما",
+                          email="gamma@cmptest.example", status="queued"),
+            MarketingSend(campaign_id=camp.id, company_id=4, company_name=f"{TAG}-شركة دلتا",
+                          email="delta@cmptest.example", status="failed"),
+        ])
+        s.flush()
+        cid = camp.id
+        rows, total = CM.sent_log(s, campaign_id=cid)
+        emails = {r["email"] for r in rows}
+        assert total == 2 and emails == {"alpha@cmptest.example", "beta@cmptest.example"}
+        # بحث بالبريد
+        rows_q, total_q = CM.sent_log(s, campaign_id=cid, q="beta@")
+        assert total_q == 1 and rows_q[0]["company"] == f"{TAG}-شركة بيتا"
+        # بحث بالاسم
+        rows_n, total_n = CM.sent_log(s, campaign_id=cid, q="ألفا")
+        assert total_n == 1 and rows_n[0]["email"] == "alpha@cmptest.example"
+        # تصدير كامل
+        assert len(CM.sent_log_all(s, campaign_id=cid)) == 2
+
+
+def test_sent_log_page_and_xlsx_render():
+    """صفحة «من أرسلنا لهم» وتصديرها Excel تعملان عبر الويب للمستخدم المخوّل."""
+    with session_scope() as s:
+        camp = MarketingCampaign(name=f"{TAG}-سجل-ويب", status="sending", subject="x", body="y",
+                                 created_by_name="t")
+        s.add(camp); s.flush()
+        from mandoob.timeutil import now_utc
+        s.add(MarketingSend(campaign_id=camp.id, company_id=9, company_name=f"{TAG}-شركة ويب",
+                            email="web@cmptest.example", status="sent", sent_at=now_utc()))
+        s.flush()
+    with TestClient(app) as c:
+        assert c.get("/marketing/sent", follow_redirects=False).status_code in (302, 303, 307)
+        otp_login(c, ADMIN, "admin")
+        page = c.get("/marketing/sent")
+        assert page.status_code == 200 and "web@cmptest.example" in page.text and "من أرسلنا لهم" in page.text
+        xl = c.get("/marketing/sent.xlsx")
+        assert xl.status_code == 200
+        assert xl.headers["content-type"].startswith("application/vnd.openxmlformats")
+        assert xl.content[:2] == b"PK"

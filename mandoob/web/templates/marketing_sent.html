@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block title %}من أرسلنا لهم — مركز التسويق{% endblock %}{% block content %}
+<div class="dash-head"><div><h1>من أرسلنا لهم</h1>
+<div class="date">أسماء الشركات والإيميلات التي أُرسلت لها حملات العرض فعلًا (المُرسَلة والمُسلَّمة).</div></div></div>
+
+<div class="card" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+  <form method="get" action="/marketing/sent" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <input class="inp" type="search" name="q" value="{{ q }}" placeholder="بحث باسم الشركة أو البريد" style="min-width:220px">
+    <select class="inp" name="campaign">
+      <option value="0">كل الحملات</option>
+      {% for c in campaigns %}<option value="{{ c.id }}"{% if campaign == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    <button class="btn sm">تصفية</button>
+    {% if q or campaign %}<a class="btn sm ghost" href="/marketing/sent">إلغاء</a>{% endif %}
+  </form>
+  <a class="btn ghost" href="/marketing/sent.xlsx?q={{ q|urlencode }}&campaign={{ campaign }}">⬇️ تنزيل Excel</a>
+</div>
+
+<div class="card"><div class="head2"><h2>السجل</h2><span class="small muted">{{ "{:,}".format(total) }} رسالة</span></div>
+{% if rows %}
+<div class="tablewrap"><table>
+<tr><th>#</th><th>الشركة</th><th>البريد الإلكتروني</th><th>الحالة</th><th>تاريخ الإرسال</th><th>الحملة</th></tr>
+{% set badge = {'sent':('ok','أُرسلت'),'delivered':('ok','سُلّمت')} %}
+{% for r in rows %}<tr>
+<td class="small muted">{{ (page - 1) * 50 + loop.index }}</td>
+<td><b translate="no">{{ r.company or '—' }}</b></td>
+<td translate="no">{{ r.email }}</td>
+<td><span class="pill {{ badge.get(r.status,('','?'))[0] }} sm">{{ badge.get(r.status,('',r.status))[1] }}</span></td>
+<td class="small">{{ fmt(r.sent_at) if r.sent_at else '—' }}</td>
+<td class="small"><a href="/marketing/campaign/{{ r.campaign_id }}">{{ r.campaign }}</a></td>
+</tr>{% endfor %}
+</table></div>
+<div class="pager" style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px">
+  {% if page > 1 %}<a class="btn sm ghost" href="/marketing/sent?q={{ q|urlencode }}&campaign={{ campaign }}&page={{ page - 1 }}">السابق</a>{% endif %}
+  <span class="small muted">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn sm ghost" href="/marketing/sent?q={{ q|urlencode }}&campaign={{ campaign }}&page={{ page + 1 }}">التالي</a>{% endif %}
+</div>
+{% else %}
+<p class="small muted">لا توجد رسائل مُرسَلة مطابقة بعد.</p>
+{% endif %}
+</div>
+{% endblock %}
