@@ -40,9 +40,21 @@ class ResendProvider:
         extra.setdefault("Message-ID", mid)
         if extra:
             payload["headers"] = extra
+        attachments: list[dict] = []
         if msg.attachment_bytes is not None and msg.attachment_name:
-            payload["attachments"] = [{"filename": msg.attachment_name,
-                                       "content": base64.b64encode(msg.attachment_bytes).decode()}]
+            attachments.append({"filename": msg.attachment_name,
+                                "content": base64.b64encode(msg.attachment_bytes).decode()})
+        # صورة مضمّنة (CID): يدعمها Resend عبر content_id المطابق لـ src="cid:..." في الـ HTML،
+        # فتظهر داخل الرسالة مثل SMTP/ZeptoMail بدل أن تُسقط.
+        if msg.inline_image_bytes is not None and msg.inline_image_cid:
+            cid = msg.inline_image_cid.strip("<>")
+            mime = msg.inline_image_mime or "image/jpeg"
+            ext = mime.split("/")[-1] or "jpg"
+            attachments.append({"filename": f"{cid}.{ext}",
+                                "content": base64.b64encode(msg.inline_image_bytes).decode(),
+                                "content_id": cid, "content_type": mime})
+        if attachments:
+            payload["attachments"] = attachments
         try:
             r = httpx.post(API_URL, headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                            json=payload, timeout=30)
