@@ -343,20 +343,28 @@ def test_web_draft_prepare_test_then_attach():
         assert camp.total == 1 and camp.image_attachment_id and (camp.build_summary or {}).get("tests")
 
 
-def test_preferred_account_prefers_smtp_over_resend():
-    """حساب إرسال الحملات يُفضّل SMTP (نطاق حقيقي يصل لأي عميل) على Resend التجريبي."""
+def test_preferred_account_prefers_verified_resend_then_smtp():
+    """حساب إرسال الحملات: Resend موثّق أولًا (نطاق إرسال موثّق يسمح بالتسويق)، ثم SMTP،
+    و Resend غير الموثّق (التجريبي) لا يُفضَّل على SMTP."""
     from mandoob.models import MailAccount
+    from mandoob.timeutil import now_utc
     with session_scope() as s:
         made = []
-        for provider, addr in (("resend", "onboarding@resend.dev"), ("smtp", "dheya@mandoob.live")):
-            a = MailAccount(provider=provider, sender_address=addr, sender_name="سيارة آب", active=True)
-            s.add(a); made.append(a)
+        resend = MailAccount(provider="resend", sender_address="onboarding@resend.dev",
+                             sender_name="سيارة آب", active=True)  # غير موثّق بعد
+        smtp = MailAccount(provider="smtp", sender_address="dheya@mandoob.live",
+                           sender_name="سيارة آب", active=True)
+        s.add_all([resend, smtp]); made += [resend, smtp]
         s.flush()
         try:
+            # Resend غير موثّق → يُختار SMTP
             acct = CM.preferred_account(s)
             assert acct is not None and acct.provider == "smtp", f"اختير {acct and acct.provider}"
-            # عند غياب SMTP نشط يرجع لـ Resend
-            smtp = next(a for a in made if a.provider == "smtp")
+            # عند توثيق Resend → يُفضَّل على SMTP (التسويق على النطاق الموثّق)
+            resend.verified_at = now_utc()
+            s.flush()
+            assert CM.preferred_account(s).provider == "resend"
+            # عند غياب SMTP و Resend موثّق يبقى الاختيار Resend
             smtp.active = False
             s.flush()
             assert CM.preferred_account(s).provider == "resend"

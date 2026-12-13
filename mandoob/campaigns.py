@@ -418,17 +418,21 @@ def render_message(campaign: MarketingCampaign, send: MarketingSend, account: Ma
 def preferred_account(s) -> MailAccount | None:
     """حساب إرسال الحملات.
 
-    يُفضّل حساب SMTP نشط (نطاق المنصة الحقيقي الذي يصل إلى أي عميل) لأن حساب
-    Resend الحالي يعمل في وضع تجريبي ولا يصل إلا لبريد صاحب الحساب. فإن لم يوجد
-    SMTP نشط، يرجع لحساب Resend، وإلا للحساب النشط العام.
+    يُفضّل حساب Resend نشط **وموثّق** (نطاق إرسال موثّق مثل send.mandoob.live يصل إلى
+    أي عميل ويسمح بالرسائل التسويقية) لأنه الأنسب للحملات. فإن لم يوجد Resend موثّق،
+    يرجع لحساب SMTP نشط (نطاق المنصة الحقيقي)، ثم لأي Resend نشط، وإلا للحساب النشط العام.
     """
+    r = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "resend",
+                                           MailAccount.verified_at.is_not(None)).order_by(MailAccount.id))
+    if r:
+        return r
     smtp = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "smtp")
                     .order_by(MailAccount.id))
     if smtp:
         return smtp
-    r = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "resend")
-                 .order_by(MailAccount.id))
-    return r or active_account(s)
+    r2 = s.scalar(select(MailAccount).where(MailAccount.active.is_(True), MailAccount.provider == "resend")
+                  .order_by(MailAccount.id))
+    return r2 or active_account(s)
 
 
 def _account(s, campaign: MarketingCampaign) -> MailAccount | None:
