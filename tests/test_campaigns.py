@@ -48,6 +48,7 @@ def setup_module():
         _co(s, "بلا-موافقة", email=f"d@{DOM}", consent=False)  # لا أساس تواصل ⇒ مستبعد
         _co(s, "عميل-حالي", email=f"e@{DOM}", is_existing_customer=True)  # مستبعد
         _co(s, "موقوف", email=f"f@{DOM}", do_not_contact=True)           # مستبعد
+        _co(s, "عميل-CRM", email=f"g@{DOM}", crm_id="C-999")             # مستبعد (معنا من قبل)
 
 
 def teardown_module():
@@ -91,7 +92,16 @@ def test_browse_shows_eligibility_and_reasons():
         assert mine["بلا-موافقة"]["eligible"] is False and "أساس" in mine["بلا-موافقة"]["reason"]
         assert mine["عميل-حالي"]["eligible"] is False
         assert mine["موقوف"]["eligible"] is False
-        assert total >= 6
+        assert mine["عميل-CRM"]["eligible"] is False and "CRM" in mine["عميل-CRM"]["reason"]
+        assert total >= 7
+
+
+def test_crm_customer_excluded_from_marketing():
+    """عميل CRM (crm_id مضبوط) مستبعد دائمًا من حملات الاكتساب حتى لو لم يُعلَّم is_existing_customer."""
+    with session_scope() as s:
+        c = _by(s, "عميل-CRM")
+        ok, why, _ = CM.eligibility(s, c)
+        assert ok is False and "CRM" in why
 
 
 def test_preview_excludes_and_dedupes():

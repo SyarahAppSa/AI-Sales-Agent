@@ -137,8 +137,10 @@ def marketable(s, company: Company, channel: str = "email") -> tuple[bool, str]:
         return False, "بيانات تجريبية"
     if company.do_not_contact or company.stage == "do_not_contact":
         return False, "موقوف التواصل"
-    if company.is_existing_customer:
-        return False, "عميل حالي (لا حملة اكتساب)"
+    if company.is_existing_customer or company.crm_id is not None:
+        # عملاء CRM (معنا من قبل وتم التواصل معهم) خارج حملات الاكتساب التسويقي دائمًا.
+        # نفحص crm_id صراحةً كتأمين مزدوج لو فصلت مزامنة مستقبلية العَلَمين.
+        return False, "عميل حالي/CRM (لا حملة اكتساب)"
     email = company.primary("email")
     if not email:
         return False, "لا يوجد بريد منشور"
