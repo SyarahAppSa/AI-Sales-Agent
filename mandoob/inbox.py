@@ -103,18 +103,21 @@ def process_inbound(s: Session, item: InboundEmail) -> str:
 
     # 2) الردود
     out = _find_outbound(s, [item.in_reply_to, *item.references], item.thread_id)
-    if out is None:
+    company = out.company if out is not None else None
+    if company is None:
+        # لا تطابق عبر معرّف الرسالة: اربط عبر بريد المُرسِل (يشمل ردود الحملات التسويقية
+        # التي لا تُنشئ OutboundMessage — نتعرّف على الشركة من جهة الاتصال).
         sender = normalize_email(item.from_addr)
         ct = s.scalar(select(Contact).where(Contact.kind == "email", Contact.value == sender)) if sender else None
         if ct:
+            company = s.get(Company, ct.company_id)
             out = s.scalar(select(OutboundMessage).where(OutboundMessage.company_id == ct.company_id)
                            .order_by(OutboundMessage.id.desc()))
-    if out is None:
+    if company is None:
         rec.message_type = "unrelated"
         rec.processed = True
         return "processed"
-    company = out.company
-    rec.outbound_id, rec.company_id = out.id, company.id
+    rec.outbound_id, rec.company_id = (out.id if out else None), company.id
     if item.auto_reply:
         rec.message_type, rec.intent, rec.intent_label = "auto_reply", "out_of_office", "رد تلقائي"
         rec.processed = True
@@ -131,7 +134,7 @@ def process_inbound(s: Session, item: InboundEmail) -> str:
     # إيقاف المتابعة الآلية لكل رسائل هذه الشركة
     for m in s.scalars(select(OutboundMessage).where(OutboundMessage.company_id == company.id)):
         m.followups_stopped = True
-        if m.id == out.id and not m.replied_at:
+        if out and m.id == out.id and not m.replied_at:
             m.replied_at = item.received_at
         if m.status == "queued" and m.kind == "followup":
             m.status, m.status_detail = "skipped", "توقفت المتابعة الآلية بعد رد العميل"
@@ -165,7 +168,7 @@ def process_inbound(s: Session, item: InboundEmail) -> str:
                 title=f"{action} — {company.name}",
                 details=(f"الهاتف: {format_phone_display(phone.value) if phone else 'غير متوفر'}\n"
                          f"الموعد المطلوب: {parsed.window_label or 'لم يحدد (أقرب وقت)'}\n"
-                         f"العرض المرسل: {out.subject}\nنص الرد:\n{reply_text[:1500]}"),
+                         f"العرض المرسل: {out.subject if out else 'حملة تسويقية — سيارة آب'}\nنص الرد:\n{reply_text[:1500]}"),
                 due_at=due, window_label=parsed.window_label, source_inbound_id=rec.id)
     s.add(task)
     company.next_action, company.next_action_at = action, due
