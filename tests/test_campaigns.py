@@ -196,21 +196,51 @@ def test_double_launch_is_idempotent():
     _set_engine(False, 0)
 
 
-def test_public_unsubscribe_opts_out():
+def test_get_unsubscribe_does_not_opt_out():
+    """GET يعرض صفحة تأكيد فقط ولا يُلغي — حماية من روبوتات فحص الروابط التي تفتح كل رابط عند التسليم."""
+    with session_scope() as s:
+        co = _by(s, "مؤهل-١")
+        send = MarketingSend(campaign_id=0, company_id=co.id, email=f"a@{DOM}")
+        token = CM.unsub_token(send)
+        cid = co.id
+    with TestClient(app) as c:
+        r = c.get(f"/u/{token}")
+        assert r.status_code == 200 and "تأكيد إلغاء الاشتراك" in r.text
+    with session_scope() as s:
+        # لا إيقاف بعد GET
+        sup = s.scalar(select(Suppression).where(Suppression.company_id == cid, Suppression.channel == "email"))
+        assert sup is None
+
+
+def test_post_unsubscribe_opts_out():
+    """الإلغاء الفعلي يتم على POST (ضغط الزر أو نقرة Gmail الواحدة)."""
     with session_scope() as s:
         co = _by(s, "مؤهل-٣")
         send = MarketingSend(campaign_id=0, company_id=co.id, email=f"c@{DOM}")
         token = CM.unsub_token(send)
     with TestClient(app) as c:
-        r = c.get(f"/u/{token}")
-        assert r.status_code == 200 and "إلغاء" in r.text
+        r = c.post(f"/u/{token}")
+        assert r.status_code == 200 and "تم إلغاء اشتراكك" in r.text
     with session_scope() as s:
         co = _by(s, "مؤهل-٣")
-        # إلغاء الاشتراك التسويقي يوقف قناة البريد (قائمة إيقاف) دون منع بقية القنوات
         sup = s.scalar(select(Suppression).where(Suppression.company_id == co.id, Suppression.channel == "email"))
         assert sup is not None
         ok, _why, _e = CM.eligibility(s, co)
         assert ok is False                          # لم يعد مؤهّلًا للبريد التسويقي بعد الإيقاف
+
+
+def test_campaign_email_has_list_unsubscribe_headers():
+    """رسالة الحملة تحمل ترويسات List-Unsubscribe + One-Click Post (RFC 8058)."""
+    from mandoob.models import MailAccount
+    with session_scope() as s:
+        co = _by(s, "مؤهل-٢")
+        send = MarketingSend(campaign_id=0, company_id=co.id, company_name="ش", email=f"b@{DOM}")
+        camp = MarketingCampaign(name="h", subject="عرض", body="نص", image_mode="none")
+        acct = MailAccount(provider="resend", sender_address="offers@send.mandoob.live", sender_name="سيارة آب")
+        out = CM._build_email(s, camp, acct, send.email, "عرض", "نص", "<p>نص</p>",
+                              unsub_url=CM.unsub_url_for(send))
+        assert out.headers.get("List-Unsubscribe", "").startswith("<http")
+        assert out.headers.get("List-Unsubscribe-Post") == "List-Unsubscribe=One-Click"
 
 
 def test_companies_page_requires_login():

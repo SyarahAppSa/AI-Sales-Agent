@@ -1292,25 +1292,45 @@ def marketing_excel_preview(cid: int, send_id: int, user: User = Depends(require
 
 # ---- عام (بلا تسجيل دخول): إلغاء الاشتراك + صورة الحملة في البريد ----
 
+def _unsub_html(body_inner: str) -> str:
+    return ("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'><title>إلغاء الاشتراك</title>"
+            "<style>body{font-family:Tahoma,Arial,sans-serif;background:#f6f7f9;color:#1f2937;text-align:center;padding:60px 20px}"
+            ".card{max-width:440px;margin:0 auto;background:#fff;border-radius:14px;padding:32px;box-shadow:0 2px 14px rgba(0,0,0,.06)}"
+            "h1{font-size:20px;margin:0 0 10px}p{line-height:1.8;color:#374151}"
+            "button{margin-top:16px;background:#66489D;color:#fff;border:0;border-radius:10px;"
+            "padding:12px 22px;font-size:15px;font-weight:700;cursor:pointer}</style></head>"
+            f"<body><div class='card'><h1>سيارة آب</h1>{body_inner}</div></body></html>")
+
+
 @app.get("/u/{token}", response_class=HTMLResponse)
-def public_unsubscribe(token: str, request: Request, s=Depends(get_db, scope="function")):
+def public_unsubscribe_page(token: str, request: Request, s=Depends(get_db, scope="function")):
+    """صفحة تأكيد إلغاء الاشتراك فقط — لا تنفّذ الإلغاء على GET حتى لا تُلغيه روبوتات فحص
+    الروابط في خوادم البريد (التي تفتح كل الروابط آليًا عند التسليم). الإلغاء يتم على POST."""
+    from .. import campaigns as CM
+    parsed = CM.verify_unsub(token)
+    if not parsed:
+        return HTMLResponse(_unsub_html("<p>تعذّر التحقق من الرابط.</p>"))
+    inner = ("<p>هل تريد إلغاء اشتراكك في الرسائل التسويقية من سيارة آب؟</p>"
+             f"<form method='post' action='/u/{token}'><button type='submit'>تأكيد إلغاء الاشتراك</button></form>")
+    return HTMLResponse(_unsub_html(inner))
+
+
+@app.post("/u/{token}", response_class=HTMLResponse)
+async def public_unsubscribe_confirm(token: str, request: Request, s=Depends(get_db, scope="function")):
+    """تنفيذ إلغاء الاشتراك فعليًا. يقبل ضغط زر التأكيد، وكذلك الإلغاء بنقرة واحدة من
+    Gmail/Outlook (RFC 8058: POST بجسم List-Unsubscribe=One-Click). الروبوتات تفتح الروابط
+    بـ GET فقط ولا ترسل هذا الطلب، فلا تُلغي الاشتراك بالخطأ."""
     from .. import campaigns as CM
     from ..inbox import apply_opt_out
     parsed = CM.verify_unsub(token)
-    msg = "تعذّر التحقق من الرابط." if not parsed else ""
-    if parsed:
-        _cid, company_id, email = parsed
-        c = s.get(Company, company_id)
-        if c is not None:
-            apply_opt_out(s, c, source="unsubscribe_link", detail=f"إلغاء اشتراك عبر الرابط ({email})", channel="email")
-        msg = "تم إلغاء اشتراكك في الرسائل التسويقية. لن تصلك رسائل تسويقية بعد الآن."
-    html_ = ("<!doctype html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>"
-             "<meta name='viewport' content='width=device-width,initial-scale=1'><title>إلغاء الاشتراك</title>"
-             "<style>body{font-family:Tahoma,Arial,sans-serif;background:#f6f7f9;color:#1f2937;text-align:center;padding:60px 20px}"
-             ".card{max-width:440px;margin:0 auto;background:#fff;border-radius:14px;padding:32px;box-shadow:0 2px 14px rgba(0,0,0,.06)}"
-             "h1{font-size:20px;margin:0 0 10px}p{line-height:1.8;color:#374151}</style></head>"
-             f"<body><div class='card'><h1>سيارة آب</h1><p>{msg}</p></div></body></html>")
-    return HTMLResponse(html_)
+    if not parsed:
+        return HTMLResponse(_unsub_html("<p>تعذّر التحقق من الرابط.</p>"))
+    _cid, company_id, email = parsed
+    c = s.get(Company, company_id)
+    if c is not None:
+        apply_opt_out(s, c, source="unsubscribe_link", detail=f"إلغاء اشتراك عبر الرابط ({email})", channel="email")
+    return HTMLResponse(_unsub_html("<p>تم إلغاء اشتراكك في الرسائل التسويقية. لن تصلك رسائل تسويقية بعد الآن.</p>"))
 
 
 @app.get("/campaign-image/{aid}")

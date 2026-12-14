@@ -392,10 +392,15 @@ def render_campaign_html(body: str, signature_html: str, brand: str, img_html: s
         f"</td></tr></table></div>")
 
 
+def unsub_url_for(send: MarketingSend) -> str:
+    base = settings.public_base_url.rstrip("/")
+    return f"{base}/u/{unsub_token(send)}"
+
+
 def render_message(campaign: MarketingCampaign, send: MarketingSend, account: MailAccount,
                    vip: bool = False) -> tuple[str, str, str]:
     base = settings.public_base_url.rstrip("/")
-    unsub_url = f"{base}/u/{unsub_token(send)}"
+    unsub_url = unsub_url_for(send)
     subject = _apply_placeholders(campaign.subject or campaign.name, send.company_name)
     body = _apply_placeholders(campaign.body, send.company_name)
     sig = (account.signature_html or "").strip() or DEFAULT_SIGNATURE_HTML
@@ -470,7 +475,7 @@ def _log_test(campaign: MarketingCampaign, to_email: str, ok: bool, detail: str)
 INLINE_IMG_CID = "offerimg@syarahapp"  # معرّف الصورة المضمّنة داخل رسالة العرض
 
 
-def _build_email(s, campaign, acct, to_email, subject, text, html_body) -> OutgoingEmail:
+def _build_email(s, campaign, acct, to_email, subject, text, html_body, unsub_url: str = "") -> OutgoingEmail:
     data = name = mime = None
     inline_bytes = inline_mime = None
     if campaign.image_mode == "attach" and campaign.image_attachment_id:
@@ -491,7 +496,17 @@ def _build_email(s, campaign, acct, to_email, subject, text, html_body) -> Outgo
                          attachment_name=name, attachment_bytes=data, attachment_mime=mime or "application/octet-stream",
                          inline_image_bytes=inline_bytes, inline_image_mime=inline_mime or "image/jpeg",
                          inline_image_cid=(INLINE_IMG_CID if inline_bytes else None),
-                         headers={"X-Mandoob-Campaign": str(campaign.id or 0)})
+                         headers=_campaign_headers(campaign, unsub_url))
+
+
+def _campaign_headers(campaign, unsub_url: str = "") -> dict:
+    """ترويسات الحملة. List-Unsubscribe + List-Unsubscribe-Post تُفعّل زر «إلغاء الاشتراك»
+    الرسمي في Gmail/Outlook (نقرة واحدة عبر POST وفق RFC 8058) وتحسّن سمعة الإرسال."""
+    h = {"X-Mandoob-Campaign": str(campaign.id or 0)}
+    if unsub_url:
+        h["List-Unsubscribe"] = f"<{unsub_url}>"
+        h["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+    return h
 
 
 # ---------------------------------------------------------------- الإطلاق (بوّابات أمان)
@@ -622,7 +637,7 @@ def _send_one(send_id: int) -> None:
             send.status, send.detail = "queued", "لا يوجد حساب بريد"
             return
         subject, text, html_body = render_message(campaign, send, acct, vip=is_vip_company(company))
-        out = _build_email(s, campaign, acct, send.email, subject, text, html_body)
+        out = _build_email(s, campaign, acct, send.email, subject, text, html_body, unsub_url=unsub_url_for(send))
         err = ""
         try:
             res = get_provider(acct).send(out)
