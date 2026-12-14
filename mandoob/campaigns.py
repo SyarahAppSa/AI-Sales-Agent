@@ -687,6 +687,54 @@ def counts(s, campaign_id: int) -> dict:
     return d
 
 
+def _rate(n: int, d: int) -> float:
+    return round(n / d * 100, 1) if d else 0.0
+
+
+def engagement(s, campaign_id: int | None = None) -> dict:
+    """ملخّص التفاعل من أحداث Resend. بلا campaign_id = كل الحملات مجتمعة.
+    sent = كل ما خرج فعلًا (sent+delivered+ما ارتد/اشتكى بعد الإرسال)؛ النِّسب تُحسب عليه."""
+    q = select(MarketingSend)
+    if campaign_id is not None:
+        q = q.where(MarketingSend.campaign_id == campaign_id)
+    sent = delivered = opened = clicked = bounced = complained = 0
+    for r in s.scalars(q.where(MarketingSend.status != "queued", MarketingSend.status != "skipped")):
+        if r.sent_at or r.status in ("sent", "delivered"):
+            sent += 1
+        if r.delivered_at:
+            delivered += 1
+        if r.opened_at:
+            opened += 1
+        if r.clicked_at:
+            clicked += 1
+        if r.bounced_at:
+            bounced += 1
+        if r.complained_at:
+            complained += 1
+    base = delivered or sent  # النِّسب على المُسلَّم إن توفّر، وإلا على المُرسَل
+    return {
+        "sent": sent, "delivered": delivered, "opened": opened, "clicked": clicked,
+        "bounced": bounced, "complained": complained,
+        "delivery_rate": _rate(delivered, sent), "open_rate": _rate(opened, base),
+        "click_rate": _rate(clicked, base), "ctr_opens": _rate(clicked, opened),
+        "bounce_rate": _rate(bounced, sent), "complaint_rate": _rate(complained, sent),
+    }
+
+
+def engaged_recipients(s, campaign_id: int | None = None, kind: str = "opened",
+                       page: int = 1, per: int = 100) -> tuple[list[MarketingSend], int]:
+    """المستلمون المتفاعلون (opened/clicked) — لتركيز متابعة المندوبين على المهتمّين."""
+    col = {"opened": MarketingSend.opened_at, "clicked": MarketingSend.clicked_at,
+           "bounced": MarketingSend.bounced_at, "complained": MarketingSend.complained_at}.get(
+        kind, MarketingSend.opened_at)
+    q = select(MarketingSend).where(col.is_not(None))
+    if campaign_id is not None:
+        q = q.where(MarketingSend.campaign_id == campaign_id)
+    total = s.scalar(select(func.count()).select_from(q.subquery())) or 0
+    rows = list(s.scalars(q.order_by(col.desc()).limit(per).offset(max(0, (page - 1) * per))))
+    return rows, total
+
+
 def recipients(s, campaign_id: int, status: str = "", page: int = 1, per: int = 100) -> tuple[list[MarketingSend], int]:
     q = select(MarketingSend).where(MarketingSend.campaign_id == campaign_id)
     if status:

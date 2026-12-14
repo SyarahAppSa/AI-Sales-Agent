@@ -1046,6 +1046,27 @@ def marketing_sent_xlsx(request: Request, q: str = "", campaign: int = 0,
     return response(workbook([("من أرسلنا لهم", headers, rows)]), "marketing-sent.xlsx")
 
 
+@app.get("/marketing/engagement", response_class=HTMLResponse)
+def marketing_engagement(request: Request, campaign: int = 0, kind: str = "opened", page: int = 1,
+                         user: User = Depends(require_marketing), s=Depends(get_db, scope="function")):
+    """لوحة التفاعل: تسليم/فتح/نقر/ارتداد/شكوى لكل حملة (من أحداث Resend)، وقائمة المتفاعلين."""
+    from .. import campaigns as CM
+    cid = campaign or None
+    overall = CM.engagement(s, cid)
+    per_campaign = []
+    for c in CM.list_campaigns(s, 100):
+        e = CM.engagement(s, c.id)
+        if e["sent"]:
+            per_campaign.append({"id": c.id, "name": c.name, **e})
+    kind = kind if kind in ("opened", "clicked", "bounced", "complained") else "opened"
+    rows, total = CM.engaged_recipients(s, cid, kind=kind, page=max(1, page), per=50)
+    pages = max(1, (total + 49) // 50)
+    return render(request, "marketing_engagement.html", user, s, overall=overall,
+                  per_campaign=per_campaign, rows=rows, total=total, kind=kind,
+                  campaign=campaign, page=max(1, page), pages=pages,
+                  campaigns=CM.list_campaigns(s, 100))
+
+
 @app.post("/marketing/campaign/draft")
 async def marketing_campaign_draft(request: Request, user: User = Depends(require_marketing),
                                    s=Depends(get_db, scope="function")):
@@ -5296,6 +5317,22 @@ def portal_reports(request: Request, user: User = Depends(staff_user), s=Depends
 
 
 # ---------------------------------------------------------------- Webhooks
+
+@app.post("/webhooks/resend")
+async def resend_webhook(request: Request):
+    """أحداث Resend (تسليم/فتح/نقر/ارتداد/شكوى). يتحقّق من توقيع Svix ثم يطبّق الحدث على المستلم."""
+    from ..mail.resend_events import verify_signature, apply_event
+    body = await request.body()
+    if not verify_signature(body, request.headers, settings.resend_webhook_secret):
+        raise HTTPException(401, "invalid signature")
+    try:
+        payload = json.loads(body)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "bad payload")
+    with session_scope() as s:
+        result = apply_event(s, payload)
+    return JSONResponse({"ok": True, "result": result})
+
 
 @app.post("/webhooks/voice")
 async def voice_webhook(request: Request):

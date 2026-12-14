@@ -1137,3 +1137,11 @@ class MarketingSend(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # إشارات التفاعل من أحداث مزوّد الإرسال (Resend webhooks) — تُطابَق عبر provider_message_id
+    delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    opened_at: Mapped[Optional[datetime]] = mapped_column(DateTime)      # أول فتح
+    clicked_at: Mapped[Optional[datetime]] = mapped_column(DateTime)     # أول نقرة
+    bounced_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    complained_at: Mapped[Optional[datetime]] = mapped_column(DateTime)  # شكوى سبام
+    open_count: Mapped[int] = mapped_column(Integer, default=0)
+    click_count: Mapped[int] = mapped_column(Integer, default=0)

@@ -71,6 +71,8 @@ class Settings:
     smtp_password: str = field(default_factory=lambda: _env("SMTP_PASSWORD"))
     # Resend (مزوّد إرسال البريد عبر HTTP API) — المفتاح سرّ يُحفظ في Render فقط، لا في الكود
     resend_api_key: str = field(default_factory=lambda: _env("RESEND_API_KEY"))
+    # سرّ توقيع أحداث Resend (Webhooks) — whsec_... يُحفظ في Render فقط، لا في الكود
+    resend_webhook_secret: str = field(default_factory=lambda: _env("RESEND_WEBHOOK_SECRET"))
     # Zoho ZeptoMail (إرسال معاملاتي بحجم كبير) — الرمز سرّ يُحفظ في Render فقط، لا في الكود
     zeptomail_token: str = field(default_factory=lambda: _env("ZEPTOMAIL_TOKEN"))
     zeptomail_api_url: str = field(default_factory=lambda: _env("ZEPTOMAIL_API_URL"))

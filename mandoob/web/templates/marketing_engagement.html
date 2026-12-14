@@ -1,0 +1,80 @@
+{% extends "base.html" %}{% block title %}تفاعل العملاء — مركز التسويق{% endblock %}{% block content %}
+<div class="dash-head"><div><h1>تفاعل العملاء</h1>
+<div class="date">إشارات حقيقية من مزوّد البريد (Resend): التسليم والفتح والنقر والارتداد والشكاوى.</div></div></div>
+
+<div class="card">
+  <form method="get" action="/marketing/engagement" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <select class="inp" name="campaign" onchange="this.form.submit()">
+      <option value="0">كل الحملات</option>
+      {% for c in campaigns %}<option value="{{ c.id }}"{% if campaign == c.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    <input type="hidden" name="kind" value="{{ kind }}">
+  </form>
+</div>
+
+{% macro stat(label, val, sub) %}
+<div class="card" style="text-align:center;min-width:130px;flex:1">
+  <div class="small muted">{{ label }}</div>
+  <div style="font-size:26px;font-weight:800">{{ val }}</div>
+  {% if sub %}<div class="small muted">{{ sub }}</div>{% endif %}
+</div>
+{% endmacro %}
+
+<div style="display:flex;gap:10px;flex-wrap:wrap">
+  {{ stat("أُرسلت", "{:,}".format(overall.sent), "") }}
+  {{ stat("سُلّمت", "{:,}".format(overall.delivered), overall.delivery_rate ~ "%") }}
+  {{ stat("فُتحت", "{:,}".format(overall.opened), overall.open_rate ~ "% من المُسلَّم") }}
+  {{ stat("نُقِرت", "{:,}".format(overall.clicked), overall.click_rate ~ "% · " ~ overall.ctr_opens ~ "% من الفاتحين") }}
+  {{ stat("ارتدّت", "{:,}".format(overall.bounced), overall.bounce_rate ~ "%") }}
+  {{ stat("شكاوى", "{:,}".format(overall.complained), overall.complaint_rate ~ "%") }}
+</div>
+
+{% if overall.sent == 0 %}
+<div class="card"><p class="small muted">لا توجد بيانات تفاعل بعد. تظهر الأرقام تلقائيًا بمجرّد تفعيل Webhook في Resend وبدء العملاء بفتح الرسائل.</p></div>
+{% endif %}
+
+<div class="card"><div class="head2"><h2>حسب الحملة</h2></div>
+{% if per_campaign %}
+<div class="tablewrap"><table>
+<tr><th>الحملة</th><th>أُرسلت</th><th>سُلّمت</th><th>فُتحت</th><th>نُقِرت</th><th>ارتداد</th><th>شكاوى</th></tr>
+{% for c in per_campaign %}<tr>
+<td><a href="/marketing/campaign/{{ c.id }}">{{ c.name }}</a></td>
+<td class="small">{{ "{:,}".format(c.sent) }}</td>
+<td class="small">{{ "{:,}".format(c.delivered) }} <span class="muted">({{ c.delivery_rate }}%)</span></td>
+<td class="small"><b>{{ "{:,}".format(c.opened) }}</b> <span class="muted">({{ c.open_rate }}%)</span></td>
+<td class="small"><b>{{ "{:,}".format(c.clicked) }}</b> <span class="muted">({{ c.click_rate }}%)</span></td>
+<td class="small">{{ c.bounced }}</td>
+<td class="small">{{ c.complained }}</td>
+</tr>{% endfor %}
+</table></div>
+{% else %}<p class="small muted">لا توجد حملات ذات إرسال بعد.</p>{% endif %}
+</div>
+
+<div class="card"><div class="head2"><h2>المتفاعلون</h2>
+<div style="display:flex;gap:6px">
+  {% set base = "/marketing/engagement?campaign=" ~ campaign ~ "&kind=" %}
+  <a class="btn sm {{ '' if kind=='opened' else 'ghost' }}" href="{{ base }}opened">فتحوا</a>
+  <a class="btn sm {{ '' if kind=='clicked' else 'ghost' }}" href="{{ base }}clicked">نقروا</a>
+  <a class="btn sm {{ '' if kind=='bounced' else 'ghost' }}" href="{{ base }}bounced">ارتدّت</a>
+  <a class="btn sm {{ '' if kind=='complained' else 'ghost' }}" href="{{ base }}complained">شكاوى</a>
+</div></div>
+{% if rows %}
+<div class="tablewrap"><table>
+<tr><th>#</th><th>الشركة</th><th>البريد</th><th>فُتح</th><th>نُقِر</th><th>مرات الفتح/النقر</th></tr>
+{% for r in rows %}<tr>
+<td class="small muted">{{ (page - 1) * 50 + loop.index }}</td>
+<td><b translate="no">{{ r.company_name or '—' }}</b></td>
+<td translate="no">{{ r.email }}</td>
+<td class="small">{{ fmt(r.opened_at) if r.opened_at else '—' }}</td>
+<td class="small">{{ fmt(r.clicked_at) if r.clicked_at else '—' }}</td>
+<td class="small">{{ r.open_count or 0 }} / {{ r.click_count or 0 }}</td>
+</tr>{% endfor %}
+</table></div>
+<div class="pager" style="display:flex;gap:8px;align-items:center;justify-content:center;margin-top:10px">
+  {% if page > 1 %}<a class="btn sm ghost" href="/marketing/engagement?campaign={{ campaign }}&kind={{ kind }}&page={{ page - 1 }}">السابق</a>{% endif %}
+  <span class="small muted">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn sm ghost" href="/marketing/engagement?campaign={{ campaign }}&kind={{ kind }}&page={{ page + 1 }}">التالي</a>{% endif %}
+</div>
+{% else %}<p class="small muted">لا يوجد مَن {{ {'opened':'فتح','clicked':'نقر','bounced':'ارتدّت رسالته','complained':'اشتكى'}[kind] }} بعد.</p>{% endif %}
+</div>
+{% endblock %}
