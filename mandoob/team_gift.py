@@ -255,7 +255,8 @@ def _match_company(s, lead: dict) -> Company | None:
             return s.get(Company, cid)
     email = lead.get("email")
     if email:
-        cid = s.scalar(select(Contact.company_id).where(Contact.kind == "email", func.lower(Contact.value) == email).limit(1))
+        cid = s.scalar(select(Contact.company_id).where(
+            Contact.kind == "email", Contact.value == email.lower()).limit(1))
         if cid:
             return s.get(Company, cid)
     return None
@@ -328,6 +329,40 @@ def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
         select(TeamGiftLead.dedupe_key).where(TeamGiftLead.dedupe_key != "", TeamGiftLead.batch_id != batch.id))}
     start_idx = (s.scalar(select(func.max(TeamGiftLead.row_idx)).where(TeamGiftLead.batch_id == batch.id)) or -1) + 1
 
+    # مطابقة مجمّعة بالمنصة/الـCRM: استعلامان (مُجزّآن) بدل استعلام لكل صف — يقضي على N+1
+    # ويستخدم الفهرس (البريد مخزَّن بأحرف صغيرة فلا حاجة لـ func.lower).
+    def _chunked(seq, n=900):
+        seq = list(seq)
+        for i in range(0, len(seq), n):
+            yield seq[i:i + n]
+
+    want_phones = {r["mobile_e164"] for r in parsed["rows"] if r.get("mobile_e164")}
+    want_emails = {(r["email"] or "").lower() for r in parsed["rows"] if r.get("email")}
+    phone_to_cid: dict[str, int] = {}
+    for part in _chunked(want_phones):
+        for cid, val in s.execute(select(Contact.company_id, Contact.value).where(
+                Contact.kind == "phone", Contact.value.in_(part))):
+            phone_to_cid.setdefault(val, cid)
+    email_to_cid: dict[str, int] = {}
+    for part in _chunked(want_emails):
+        for cid, val in s.execute(select(Contact.company_id, Contact.value).where(
+                Contact.kind == "email", Contact.value.in_(part))):
+            email_to_cid.setdefault(val, cid)
+    need_ids = set(phone_to_cid.values()) | set(email_to_cid.values())
+    comp_by_id: dict[int, Company] = {}
+    for part in _chunked(need_ids):
+        for c in s.scalars(select(Company).where(Company.id.in_(part))):
+            comp_by_id[c.id] = c
+
+    def _resolve(r) -> Company | None:
+        e164 = r.get("mobile_e164")
+        if e164 and e164 in phone_to_cid:
+            return comp_by_id.get(phone_to_cid[e164])
+        em = (r.get("email") or "").lower()
+        if em and em in email_to_cid:
+            return comp_by_id.get(email_to_cid[em])
+        return None
+
     added = skipped = 0
     for r in parsed["rows"]:
         has_contact = bool(r["mobile_e164"] or r["mobile"])
@@ -344,7 +379,7 @@ def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
         else:
             flag = "new"
         this_keys.add(key)
-        company = _match_company(s, r)
+        company = _resolve(r)
         s.add(TeamGiftLead(
             batch_id=batch.id, row_idx=start_idx + added, dedupe_key=key,
             name=r["name"][:300], sector=r["sector"][:200], city=r["city"][:120],

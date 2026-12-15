@@ -304,3 +304,55 @@ def test_http_permissions_and_shared_view():
     # يظهر للموظف الثاني أنه مُستلم باسم الأول
     p2b = rep2_c.get(f"/portal/team-gift?bid={bid}")
     assert "مستلم:" in p2b.text and "gift.rep1" in p2b.text
+
+
+# ---------------------------------------------------------------- الأداء: مطابقة مجمّعة بلا N+1
+
+def test_bulk_match_links_phone_and_email_without_n_plus_1():
+    """المطابقة المجمّعة: تربط بالهاتف والبريد (بأحرف مختلطة) بعدد استعلامات ثابت لا يتناسب مع عدد الصفوف."""
+    from sqlalchemy import event
+    from sqlalchemy.engine import Engine
+    DAY = "الخميس 17 ديسمبر 2026"
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        # 4 منشآت تُطابَق بالهاتف + 4 بالبريد (قيم فريدة)
+        rows = []
+        for i in range(4):
+            ph = f"+96655000{1000 + i}"
+            co = _co(s, f"هاتف-{i}", crm_id=f"P-{i}")
+            s.add(Contact(company_id=co.id, kind="phone", value=ph, source_url="https://x.example", verified=True))
+            rows.append((f"منشأة هاتف {i}", "مقاولات", "الرياض", ph, ph, "", None, "صفحة الرقم", "ط"))
+        for i in range(4):
+            em = f"match{i}@corpmail.example"
+            co = _co(s, f"بريد-{i}", crm_id=f"E-{i}")
+            s.add(Contact(company_id=co.id, kind="email", value=em, source_url="https://x.example", verified=True))
+            # في الملف: نفس البريد بأحرف مختلطة + جوال فريد غير مسجّل (يُطابَق بالبريد فقط)
+            uniq = f"05566600{10 + i}"
+            rows.append((f"منشأة بريد {i}", "مقاولات", "جدة", uniq, uniq, em.upper(), None, "دليل الهيئة", "ب"))
+        s.flush()
+
+        # عدّ استعلامات contacts/companies أثناء الاستيعاب
+        counter = {"n": 0}
+
+        def _count(conn, cursor, statement, params, context, executemany):
+            low = statement.lower()
+            if "from contacts" in low or "from companies" in low:
+                counter["n"] += 1
+
+        event.listen(Engine, "before_cursor_execute", _count)
+        try:
+            r = TG.ingest_file(s, admin, _make_xlsx(rows, as_of=DAY), "perf-day17.xlsx")
+        finally:
+            event.remove(Engine, "before_cursor_execute", _count)
+
+        assert r["added"] == 8
+        bid = r["batch"].id
+        leads = {ld.name: ld for ld in s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid))}
+        # الهاتف
+        assert leads["منشأة هاتف 0"].company_id is not None and leads["منشأة هاتف 0"].crm_id == "P-0"
+        # البريد (بأحرف مختلطة في الملف ⇒ يثبت حذف func.lower)
+        assert leads["منشأة بريد 0"].company_id is not None and leads["منشأة بريد 0"].crm_id == "E-0"
+        assert leads["منشأة بريد 3"].crm_id == "E-3"
+        # لا N+1: عدد استعلامات contacts/companies ثابت صغير (≤6) رغم 8 صفوف مُطابَقة
+        # (قديمًا كان ~16: استعلامان لكل صف). يحرس ضد عودة الانحدار.
+        assert counter["n"] <= 6, f"عدد استعلامات المطابقة {counter['n']} يشير لعودة N+1"
