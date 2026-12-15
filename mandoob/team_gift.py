@@ -281,41 +281,72 @@ def _crm_summary(c: Company) -> str | None:
 
 # ---------------------------------------------------------------- إنشاء/إيجاد الدفعة (idempotent)
 
-def get_or_create_batch(s, user: User, data: bytes, source_filename: str) -> tuple[TeamGiftBatch, bool]:
-    """يعيد (الدفعة، أُنشئت الآن؟). إعادة رفع نفس الملف تُعيد الدفعة نفسها دون إنشاء صفوف جديدة."""
+def _find_batch_for_file(s, data: bytes) -> TeamGiftBatch | None:
+    """الدفعة التي سبق أن استُوعب فيها هذا الملف بالضبط (بصمة sha) — للرفع المتكرر."""
     sha = file_sha256(data)
-    existing = s.scalar(select(TeamGiftBatch).where(TeamGiftBatch.file_sha256 == sha).order_by(TeamGiftBatch.id.desc()))
-    if existing is not None:
-        return existing, False
+    for b in s.scalars(select(TeamGiftBatch).order_by(TeamGiftBatch.id.desc())):
+        if b.file_sha256 == sha or any((x or {}).get("sha") == sha for x in (b.sources or [])):
+            return b
+    return None
 
+
+def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
+    """يستوعب ملفًا في «هدية اليوم» الواحدة (حسب تاريخ الدفعة): ينشئها أول مرة ثم يُضيف ملفات اليوم التالية إليها.
+
+    - إعادة رفع نفس الملف (بصمة sha) = لا شيء (الدفعة نفسها، بلا تكرار ولا إشعار).
+    - عميل موجود في الدفعة نفسها (من ملف سابق اليوم) = يُتجاوز (منع التكرار بين الملفات).
+    - عميل ظهر في دفعة يوم آخر = يُضاف ويُعلَّم «ظهر سابقًا».
+    يعيد: {batch, created, dup_file, added, skipped, counts, notified}.
+    """
+    # 1) رفع متكرر لنفس الملف
+    dup_b = _find_batch_for_file(s, data)
+    if dup_b is not None:
+        return {"batch": dup_b, "created": False, "dup_file": True, "added": 0, "skipped": 0,
+                "counts": dup_b.counts or {}, "notified": 0}
+
+    sha = file_sha256(data)
     parsed = parse_file(data)
     as_of = parsed["as_of"] or riyadh_today()
-    from .timeutil import fmt_date
-    batch = TeamGiftBatch(
-        title=f"هدية الفريق — {fmt_date(as_of)}",
-        as_of=as_of, source_filename=source_filename[:300], file_sha256=sha,
-        sheet=parsed["sheet"], status="draft",
-        uploaded_by=user.id, uploaded_by_name=user.name)
-    s.add(batch)
-    s.flush()
 
-    # مفاتيح معروفة سابقًا (كل الدفعات الأخرى) لكشف التكرار عبر الأيام
-    known = {k for (k,) in s.execute(
+    # 2) دفعة اليوم نفسها (حسب التاريخ) أو إنشاؤها
+    batch = s.scalar(select(TeamGiftBatch).where(TeamGiftBatch.as_of == as_of).order_by(TeamGiftBatch.id.desc()))
+    created = batch is None
+    if created:
+        from .timeutil import fmt_date
+        batch = TeamGiftBatch(
+            title=f"هدية الفريق — {fmt_date(as_of)}",
+            as_of=as_of, source_filename=source_filename[:300], file_sha256=sha,
+            sheet=parsed["sheet"], status="draft",
+            uploaded_by=user.id, uploaded_by_name=user.name, sources=[])
+        s.add(batch)
+        s.flush()
+
+    # مفاتيح هذه الدفعة (منع التكرار بين الملفات) ومفاتيح الدفعات الأخرى (علامة «ظهر سابقًا»)
+    this_keys = {k for (k,) in s.execute(
+        select(TeamGiftLead.dedupe_key).where(TeamGiftLead.batch_id == batch.id, TeamGiftLead.dedupe_key != ""))}
+    other_keys = {k for (k,) in s.execute(
         select(TeamGiftLead.dedupe_key).where(TeamGiftLead.dedupe_key != "", TeamGiftLead.batch_id != batch.id))}
-    seen_in_file: set[str] = set()
+    start_idx = (s.scalar(select(func.max(TeamGiftLead.row_idx)).where(TeamGiftLead.batch_id == batch.id)) or -1) + 1
 
-    for i, r in enumerate(parsed["rows"]):
+    added = skipped = 0
+    for r in parsed["rows"]:
+        has_contact = bool(r["mobile_e164"] or r["mobile"])
         key = r["mobile_e164"] or ("name:" + normalize_name(r["name"]))
-        flag = "new"
-        if not r["name"] or not (r["mobile_e164"] or r["mobile"]):
+        if not r["name"] and not has_contact:
+            continue  # صف فارغ تمامًا
+        if key in this_keys:
+            skipped += 1  # نفس العميل موجود في الدفعة (ملف آخر اليوم) — لا يُكرّر
+            continue
+        if not r["name"] or not has_contact:
             flag = "review"
-        elif key in known or key in seen_in_file:
+        elif key in other_keys:
             flag = "duplicate"
-        seen_in_file.add(key)
-
+        else:
+            flag = "new"
+        this_keys.add(key)
         company = _match_company(s, r)
-        lead = TeamGiftLead(
-            batch_id=batch.id, row_idx=i, dedupe_key=key,
+        s.add(TeamGiftLead(
+            batch_id=batch.id, row_idx=start_idx + added, dedupe_key=key,
             name=r["name"][:300], sector=r["sector"][:200], city=r["city"][:120],
             mobile_display=r["mobile_display"][:80], mobile=r["mobile"][:40], mobile_e164=r["mobile_e164"][:40],
             email=(r["email"] or None), website=(r["website"] or None),
@@ -323,21 +354,53 @@ def get_or_create_batch(s, user: User, data: bytes, source_filename: str) -> tup
             company_id=(company.id if company else None),
             crm_id=(company.crm_id if company and company.crm_id else None),
             crm_summary=_crm_summary(company) if company else None,
-            is_duplicate=(flag == "duplicate"), flag=flag)
-        s.add(lead)
+            is_duplicate=(flag == "duplicate"), flag=flag))
+        added += 1
+
+    srcs = list(batch.sources or [])
+    srcs.append({"name": source_filename[:200], "sha": sha, "rows": len(parsed["rows"]),
+                 "added": added, "skipped": skipped, "at": now_utc().isoformat(timespec="minutes")})
+    batch.sources = srcs
+    if not batch.file_sha256:
+        batch.file_sha256 = sha
     s.flush()
     batch.counts = _counts(s, batch.id)
-    return batch, True
+
+    # إن كانت الدفعة منشورة سلفًا، أبلغ الفريق بالإضافة فقط
+    notified = 0
+    if batch.status == "published" and added:
+        notified = _notify_added(s, batch, added)
+    return {"batch": batch, "created": created, "dup_file": False, "added": added,
+            "skipped": skipped, "counts": batch.counts, "notified": notified}
+
+
+def get_or_create_batch(s, user: User, data: bytes, source_filename: str) -> tuple[TeamGiftBatch, bool]:
+    """غلاف توافقي: يستوعب الملف في دفعة اليوم ويعيد (الدفعة، أُنشئت الآن؟)."""
+    r = ingest_file(s, user, data, source_filename)
+    return r["batch"], r["created"]
+
+
+def _notify_added(s, batch: TeamGiftBatch, added: int) -> int:
+    n = 0
+    title = f"🎁 هدية الفريق: أُضيفت {added} فرصة"
+    body = (f"أُضيفت {added} فرصة جديدة إلى «{batch.title}» (الإجمالي {batch.counts.get('total', 0)}). "
+            "افتح «🎁 هدية الفريق» لعرضها.")
+    for (uid,) in s.execute(select(User.id).where(User.active.is_(True), User.role.in_(("admin", "manager", "rep")))):
+        s.add(Notification(user_id=uid, title=title, body=body))
+        n += 1
+    return n
 
 
 def _counts(s, batch_id: int) -> dict:
     rows = list(s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == batch_id)))
+    b = s.get(TeamGiftBatch, batch_id)
     return {
         "total": len(rows),
         "new": sum(1 for r in rows if r.flag == "new"),
         "duplicate": sum(1 for r in rows if r.flag == "duplicate"),
         "needs_review": sum(1 for r in rows if r.flag == "review"),
         "with_email": sum(1 for r in rows if r.email),
+        "files": len(b.sources or []) if b else 1,
     }
 
 

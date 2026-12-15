@@ -1163,7 +1163,9 @@ class TeamGiftBatch(Base):
     file_sha256: Mapped[str] = mapped_column(String(64), index=True, default="")
     sheet: Mapped[str] = mapped_column(String(100), default="")
     status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft / published
-    counts: Mapped[dict] = mapped_column(JSON, default=dict)  # {total, new, duplicate, needs_review, with_email}
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)  # {total, new, duplicate, needs_review, with_email, files}
+    # الملفات المدموجة في دفعة اليوم الواحدة: [{name, sha, rows, added, skipped, at}]
+    sources: Mapped[list] = mapped_column(JSON, default=list)
     uploaded_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
     uploaded_by_name: Mapped[str] = mapped_column(String(120), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

@@ -187,6 +187,33 @@ def test_cross_batch_duplicate_flagged():
         assert dup.flag == "duplicate" and dup.is_duplicate is True
 
 
+def test_same_day_files_merge_into_one_gift():
+    """رفع أكثر من ملف لنفس اليوم يُدمج في دفعة واحدة مع منع تكرار العميل بين الملفات."""
+    DAY = "الأحد 10 ديسمبر 2026"
+    fileA = [
+        ("منشأة ألِف", "مقاولات", "الرياض", "0551110001", "0551110001", "", None, "صفحة الرقم", "أ"),
+        ("منشأة باء", "مقاولات", "جدة", "0551110002", "0551110002", "", None, "صفحة الرقم", "ب"),
+    ]
+    fileB = [
+        ("منشأة باء مكررة", "مقاولات", "جدة", "0551110002", "0551110002", "", None, "صفحة الرقم", "مكرر بين الملفين"),
+        ("منشأة جيم", "مقاولات", "الدمام", "0551110003", "0551110003", "", None, "صفحة الرقم", "ج"),
+    ]
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1 = TG.ingest_file(s, admin, _make_xlsx(fileA, as_of=DAY), "day10-a.xlsx")
+        assert r1["created"] is True and r1["added"] == 2
+        bid = r1["batch"].id
+        r2 = TG.ingest_file(s, admin, _make_xlsx(fileB, as_of=DAY), "day10-b.xlsx")
+        assert r2["created"] is False          # دُمج في نفس الدفعة
+        assert r2["batch"].id == bid
+        assert r2["added"] == 1 and r2["skipped"] == 1   # جيم أُضيف، باء تُجووزت
+        assert r2["counts"]["total"] == 3
+        assert r2["counts"]["files"] == 2
+        # رفع نفس الملف الثاني ثانيةً = لا شيء
+        r3 = TG.ingest_file(s, admin, _make_xlsx(fileB, as_of=DAY), "day10-b-again.xlsx")
+        assert r3["dup_file"] is True and r3["added"] == 0 and r3["batch"].id == bid
+
+
 # ---------------------------------------------------------------- النشر والإشعار
 
 def test_publish_notifies_once():

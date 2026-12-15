@@ -4975,18 +4975,24 @@ async def team_gift_upload(request: Request, file: UploadFile = File(...),
     from ..auth import audit
     data = await file.read()
     try:
-        batch, created = TG.get_or_create_batch(s, user, data, file.filename or "leads.xlsx")
+        r = TG.ingest_file(s, user, data, file.filename or "leads.xlsx")
     except TG.UploadError as e:
         flash(request, str(e), "err")
         return back("/team-gift/upload")
-    if not created and batch.status == "published":
-        flash(request, f"هذا الملف مرفوع ومنشور سابقًا ({batch.title}). حُفظت كل الملاحظات والإسنادات ولم يُرسَل إشعار مكرر.", "ok")
-    elif not created:
-        flash(request, "هذا الملف مرفوع سابقًا (مسودّة). هذه معاينته — راجع ثم انشر.", "ok")
+    batch, c = r["batch"], r["counts"] or {}
+    if r["dup_file"]:
+        flash(request, f"هذا الملف مرفوع سابقًا في «{batch.title}» — حُفظت كل الملاحظات والإسنادات ولم يتكرر شيء.", "ok")
+    elif r["created"]:
+        flash(request, f"أُنشئت هدية اليوم: أُضيفت {r['added']} منشأة"
+                       + (f" (تجاوزت {r['skipped']} مكررة)" if r['skipped'] else "")
+                       + f" — الإجمالي {c.get('total',0)} (جديدة {c.get('new',0)}، تحتاج مراجعة {c.get('needs_review',0)}).")
     else:
-        c = batch.counts or {}
-        flash(request, f"قُرئ الملف: {c.get('total',0)} منشأة — جديدة {c.get('new',0)}، مكررة {c.get('duplicate',0)}، تحتاج مراجعة {c.get('needs_review',0)}.")
-    audit(s, user, "team_gift_upload", user, batch=batch.id, created=created, rows=(batch.counts or {}).get("total", 0))
+        extra = f" وأُشعِر {r['notified']} من الفريق بالإضافة." if r.get("notified") else ""
+        flash(request, f"دُمج الملف في «{batch.title}»: أُضيفت {r['added']} منشأة جديدة"
+                       + (f" (تجاوزت {r['skipped']} موجودة مسبقًا)" if r['skipped'] else "")
+                       + f" — الإجمالي الآن {c.get('total',0)}.{extra}")
+    audit(s, user, "team_gift_upload", user, batch=batch.id, created=r["created"], added=r["added"],
+          skipped=r["skipped"], total=c.get("total", 0))
     return back(f"/team-gift/{batch.id}")
 
 

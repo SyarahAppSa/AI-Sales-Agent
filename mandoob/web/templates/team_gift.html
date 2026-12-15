@@ -16,8 +16,14 @@
   <div>
     <b>{{ batch.title }}</b>
     {% if st == 'published' %}<span class="pill ok sm">منشورة</span>{% else %}<span class="pill warn sm">مسودّة — لم تُنشر بعد</span>{% endif %}
-    <div class="small muted">رفعها {{ batch.uploaded_by_name }} · {{ fmt(batch.created_at) }}{% if batch.published_at %} · نُشرت {{ fmt(batch.published_at) }}{% endif %}</div>
+    <div class="small muted">رفعها {{ batch.uploaded_by_name }} · {{ fmt(batch.created_at) }}{% if batch.published_at %} · نُشرت {{ fmt(batch.published_at) }}{% endif %}
+    {% if (batch.sources or [])|length > 1 %} · <b>{{ batch.sources|length }} ملفات مدموجة</b>{% endif %}</div>
+    {% if is_admin_view and (batch.sources or [])|length > 1 %}
+    <details class="small muted" style="margin-top:4px"><summary style="cursor:pointer">عرض الملفات المدموجة</summary>
+      <ul style="margin:4px 0">{% for sf in batch.sources %}<li>{{ sf.name }} — أُضيف {{ sf.added }}{% if sf.skipped %}، تجاوز {{ sf.skipped }}{% endif %} ({{ fmt(sf.at|todt) if sf.at else '' }})</li>{% endfor %}</ul>
+    </details>{% endif %}
   </div>
+  {% if is_admin_view %}<a class="btn ghost sm" href="/team-gift/upload">⬆ إضافة ملف لهذا اليوم</a>{% endif %}
   {% if is_admin_view and st != 'published' %}
   <form method="post" action="/team-gift/{{ batch.id }}/publish" onsubmit="return confirm('نشر هدية الفريق وإشعار كل الفريق؟')">
     <button class="btn">🚀 نشر هدية الفريق</button></form>
