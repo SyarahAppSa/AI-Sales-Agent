@@ -60,6 +60,18 @@ async def _server_timing(request: Request, call_next):
         resp.headers["Server-Timing"] = f"app;dur={(_t.perf_counter() - t0) * 1000:.1f}"
     except Exception:  # noqa: BLE001
         pass
+    # ترويسات أمان على كل استجابة (تصلّب ضد MIME-sniffing وClickjacking وتسريب المرجع).
+    try:
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("Content-Security-Policy", "frame-ancestors 'none'")
+        resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        resp.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        # HSTS فقط على https (الإنتاج) حتى لا يكسر التطوير المحلي على http.
+        if request.url.scheme == "https" or (settings.public_base_url or "").startswith("https://"):
+            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    except Exception:  # noqa: BLE001
+        pass
     return resp
 
 
@@ -4974,6 +4986,9 @@ async def team_gift_upload(request: Request, file: UploadFile = File(...),
     from .. import team_gift as TG
     from ..auth import audit
     data = await file.read()
+    if len(data) > 15 * 1024 * 1024:
+        flash(request, "الملف أكبر من الحدّ المسموح (15 ميجابايت). استخدم ملف Excel أصغر.", "err")
+        return back("/team-gift/upload")
     try:
         r = TG.ingest_file(s, user, data, file.filename or "leads.xlsx")
     except TG.UploadError as e:
