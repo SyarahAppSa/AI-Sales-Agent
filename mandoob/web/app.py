@@ -4891,6 +4891,159 @@ def _portal_rows(s, u: User, q: str = "", page: int = 1, per: int | None = None)
     return rows
 
 
+# ================================================================ «🎁 هدية الفريق»
+# ملف فرص مبيعات يومي ترفعه الإدارة مرة واحدة، فيراه كل الفريق مع «استلام العميل» وتسجيل التواصل.
+
+def _tg_view(request, s, user, *, base: str, is_admin: bool, bid: int = 0,
+             q: str = "", city: str = "", sector: str = "", page: int = 1):
+    from .. import team_gift as TG
+    from ..permissions import can
+    batches = TG.list_batches(s, include_drafts=is_admin)
+    batch = None
+    if bid:
+        batch = s.get(TG.TeamGiftBatch, bid)
+        if batch is not None and not is_admin and batch.status != "published":
+            batch = None
+    if batch is None:
+        batch = TG.latest_batch(s)
+    if batch is None and is_admin:
+        batch = s.scalar(select(TG.TeamGiftBatch).order_by(TG.TeamGiftBatch.id.desc()).limit(1))
+    leads, total, filters = ([], 0, {"cities": [], "sectors": []})
+    if batch is not None:
+        leads, total, filters = TG.batch_leads(s, batch.id, q=q, city=city, sector=sector, page=page)
+    per = 60
+    pages = max(1, (total + per - 1) // per)
+    return render(request, "team_gift.html", user, s, base=base, is_admin_view=is_admin,
+                  batch=batch, batches=batches, leads=leads, total=total,
+                  filters=filters, q=q, city=city, sector=sector, page=max(1, page), pages=pages,
+                  touch_status=TG.TOUCH_STATUS, can_claim=(can(user, "update_status") or _is_admin(user)))
+
+
+def _tg_claim(request, s, user, base: str, lead_id: int):
+    from .. import team_gift as TG
+    lead = s.get(TG.TeamGiftLead, lead_id)
+    if lead is None:
+        raise HTTPException(404)
+    batch = s.get(TG.TeamGiftBatch, lead.batch_id)
+    if batch is None or (batch.status != "published" and not _is_admin(user)):
+        raise HTTPException(404)
+    ok, msg = TG.claim(s, lead, user)
+    flash(request, msg, "ok" if ok else "err")
+    return back(_safe_back(request, f"{base}?bid={lead.batch_id}"))
+
+
+def _tg_touch(request, s, user, base: str, lead_id: int, status: str, note: str, next_at: str, confirm: str):
+    from .. import team_gift as TG
+    lead = s.get(TG.TeamGiftLead, lead_id)
+    if lead is None:
+        raise HTTPException(404)
+    batch = s.get(TG.TeamGiftBatch, lead.batch_id)
+    if batch is None or (batch.status != "published" and not _is_admin(user)):
+        raise HTTPException(404)
+    due = None
+    if next_at:
+        try:
+            due = riyadh_to_utc(datetime.fromisoformat(next_at))
+        except ValueError:
+            due = None
+    ok, msg = TG.touch(s, lead, user, status, note, due, confirm=bool(confirm))
+    flash(request, msg, "ok" if ok else "err")
+    return back(_safe_back(request, f"{base}?bid={lead.batch_id}"))
+
+
+def _is_admin(user) -> bool:
+    from ..permissions import is_admin
+    return is_admin(user)
+
+
+# -------- بوابة الإدارة: الرفع والمعاينة والنشر
+@app.get("/team-gift", response_class=HTMLResponse)
+def team_gift_admin(request: Request, bid: int = 0, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                    user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city, sector=sector, page=page)
+
+
+@app.get("/team-gift/upload", response_class=HTMLResponse)
+def team_gift_upload_form(request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    return render(request, "team_gift_upload.html", user, s, batch=None, parsed_ok=False)
+
+
+@app.post("/team-gift/upload")
+async def team_gift_upload(request: Request, file: UploadFile = File(...),
+                           user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    from .. import team_gift as TG
+    from ..auth import audit
+    data = await file.read()
+    try:
+        batch, created = TG.get_or_create_batch(s, user, data, file.filename or "leads.xlsx")
+    except TG.UploadError as e:
+        flash(request, str(e), "err")
+        return back("/team-gift/upload")
+    if not created and batch.status == "published":
+        flash(request, f"هذا الملف مرفوع ومنشور سابقًا ({batch.title}). حُفظت كل الملاحظات والإسنادات ولم يُرسَل إشعار مكرر.", "ok")
+    elif not created:
+        flash(request, "هذا الملف مرفوع سابقًا (مسودّة). هذه معاينته — راجع ثم انشر.", "ok")
+    else:
+        c = batch.counts or {}
+        flash(request, f"قُرئ الملف: {c.get('total',0)} منشأة — جديدة {c.get('new',0)}، مكررة {c.get('duplicate',0)}، تحتاج مراجعة {c.get('needs_review',0)}.")
+    audit(s, user, "team_gift_upload", user, batch=batch.id, created=created, rows=(batch.counts or {}).get("total", 0))
+    return back(f"/team-gift/{batch.id}")
+
+
+@app.get("/team-gift/{bid}", response_class=HTMLResponse)
+def team_gift_batch(bid: int, request: Request, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                    user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city, sector=sector, page=page)
+
+
+@app.post("/team-gift/{bid}/publish")
+def team_gift_publish(bid: int, request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    from .. import team_gift as TG
+    from ..auth import audit
+    batch = s.get(TG.TeamGiftBatch, bid)
+    if batch is None:
+        raise HTTPException(404)
+    already = batch.status == "published"
+    n = TG.publish(s, batch, user)
+    audit(s, user, "team_gift_publish", user, batch=bid, notified=n)
+    if already and n == 0:
+        flash(request, "الدفعة منشورة سابقًا — لم يتكرر الإشعار.", "ok")
+    else:
+        flash(request, f"نُشرت هدية الفريق وأُشعِر {n} من الفريق. يراها الجميع الآن.")
+    return back(f"/team-gift/{bid}")
+
+
+@app.post("/team-gift/{bid}/lead/{lead_id}/claim")
+def team_gift_claim(bid: int, lead_id: int, request: Request, user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    return _tg_claim(request, s, user, "/team-gift", lead_id)
+
+
+@app.post("/team-gift/{bid}/lead/{lead_id}/touch")
+def team_gift_touch(bid: int, lead_id: int, request: Request, status: str = Form(""), note: str = Form(""),
+                    next_at: str = Form(""), confirm: str = Form(""),
+                    user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    return _tg_touch(request, s, user, "/team-gift", lead_id, status, note, next_at, confirm)
+
+
+# -------- بوابة الموظفين: المشاهدة والاستلام وتسجيل التواصل
+@app.get("/portal/team-gift", response_class=HTMLResponse)
+def portal_team_gift(request: Request, bid: int = 0, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                     user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    return _tg_view(request, s, user, base="/portal/team-gift", is_admin=False, bid=bid, q=q, city=city, sector=sector, page=page)
+
+
+@app.post("/portal/team-gift/lead/{lead_id}/claim")
+def portal_team_gift_claim(lead_id: int, request: Request, user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    return _tg_claim(request, s, user, "/portal/team-gift", lead_id)
+
+
+@app.post("/portal/team-gift/lead/{lead_id}/touch")
+def portal_team_gift_touch(lead_id: int, request: Request, status: str = Form(""), note: str = Form(""),
+                           next_at: str = Form(""), confirm: str = Form(""),
+                           user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    return _tg_touch(request, s, user, "/portal/team-gift", lead_id, status, note, next_at, confirm)
+
+
 @app.get("/portal", response_class=HTMLResponse)
 def portal_home(request: Request, q: str = "", page: int = 1, user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
     from ..permissions import can, describe

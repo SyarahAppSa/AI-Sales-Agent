@@ -1,0 +1,279 @@
+"""«🎁 هدية الفريق» — اختبار من المداخل الحقيقية.
+
+يغطّي: قراءة ورقة «فرص المبيعات» بالأعمدة (عناوين في الصف السادس + عمود علامة)، عدّ الجديد/المكرر/المراجعة،
+الربط بالـCRM عبر الجوال، إعادة رفع نفس الملف (idempotent: لا تكرار ولا إشعار مكرر)، النشر والإشعار الداخلي،
+«استلام العميل» الآمن ضد التزامن، تسجيل التواصل والمتابعة والسجل، منع التكرار عبر الدفعات،
+وصلاحيات الرفع/النشر (الإدارة) والمشاهدة (كل الموظفين) عبر HTTP، ورؤية موظفَين لنفس الدفعة واستلام أحدهما يظهر للآخر."""
+import io
+
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+from sqlalchemy import delete, select
+
+from helpers import ensure_mail, otp_login
+from mandoob import team_gift as TG
+from mandoob.auth import ensure_admin, hash_password
+from mandoob.companies import normalize_name
+from mandoob.db import init_db, session_scope
+from mandoob.models import (Activity, Company, Contact, Notification, TeamGiftBatch,
+                            TeamGiftLead, User)
+from mandoob.web.app import app
+
+ADMIN = "admin@sayaraup.test"
+REP1 = "gift.rep1@sayaraup.test"
+REP2 = "gift.rep2@sayaraup.test"
+TAG = "GIFTTEST"
+_cids: list[int] = []
+_uids: list[int] = []
+
+
+def _make_xlsx(rows, *, as_of="الثلاثاء 15 ديسمبر 2026", headers_at=6):
+    """يبني ملفًا يحاكي الملف الحقيقي: عنوان + تاريخ + عناوين في الصف السادس + عمود علامة «x»."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "فرص المبيعات"
+    ws["B2"] = "فرص مبيعات سيارة آب"
+    ws["B3"] = "فرص المبيعات"
+    ws["B5"] = as_of
+    ws["D5"] = f"{len(rows)} منشأة متحقّق منها"
+    hdr = ["x", "المنشأة", "القطاع", "المدينة", "الجوال كما نُشر", "الجوال الموحّد",
+           "البريد المؤسسي", "الموقع الرسمي", "مصدر الجوال", "سبب الملاءمة"]
+    for j, h in enumerate(hdr, start=1):
+        ws.cell(row=headers_at, column=j, value=h)
+    for i, r in enumerate(rows, start=headers_at + 1):
+        # r = (name, sector, city, mobile_disp, mobile_uni, email, website, source, fit)
+        ws.cell(row=i, column=2, value=r[0])
+        ws.cell(row=i, column=3, value=r[1])
+        ws.cell(row=i, column=4, value=r[2])
+        ws.cell(row=i, column=5, value=r[3])
+        ws.cell(row=i, column=6, value=r[4])
+        ws.cell(row=i, column=7, value=r[5])
+        ws.cell(row=i, column=8, value=r[6])
+        ws.cell(row=i, column=9, value=r[7])
+        ws.cell(row=i, column=10, value=r[8])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ملف اليوم الأول: 4 صفوف — واحد عميل CRM (جوال 0554733003)، صفّان جديدان، وصف بلا جوال (مراجعة)
+FILE1 = [
+    ("شركة المقاولات الحالية", "مقاولات", "الرياض", "+966 55 473 3003", "0554733003", "", "موقع المنشأة", "صفحة الرقم", "تشغيل أسطول مقاولات."),
+    ("مؤسسة النقل الجديدة", "النقليات والشحن", "جدة", "0501234567", "0501234567", "info@newtrans.example", "موقع المنشأة", "دليل الهيئة", "نقل بضائع بأسطول خاص."),
+    ("شركة التشييد الحديثة", "تشييد وبناء", "الدمام", "966539998877", "0539998877", "", None, "صفحة الرقم", "مشاريع إنشاء كبرى."),
+    ("منشأة بلا جوال", "مقاولات", "مكة المكرمة", "", "", "", None, "دليل الهيئة", "صف يحتاج مراجعة."),
+]
+
+
+def _co(s, name, **kw) -> Company:
+    full = f"{TAG}-{name}"
+    c = Company(name=full, name_norm=normalize_name(full)[:300], is_test=False)
+    for k, v in kw.items():
+        setattr(c, k, v)
+    s.add(c)
+    s.flush()
+    _cids.append(c.id)
+    return c
+
+
+def _user(s, email, role="rep"):
+    u = s.scalar(select(User).where(User.email == email))
+    if u is None:
+        u = User(name=email.split("@")[0], email=email, password_hash=hash_password("x"),
+                 role=role, active=True, scope="all",
+                 perms={"see_phone": True, "see_email": True, "update_status": True, "add_note": True})
+        s.add(u)
+        s.flush()
+        _uids.append(u.id)
+    return u
+
+
+def setup_module():
+    init_db()
+    ensure_mail()
+    ensure_admin(ADMIN, "admin-pass-123")
+    with session_scope() as s:
+        # عميل CRM حالي بجوال يطابق أول صف
+        crm = _co(s, "عميل-CRM", crm_id="C-777", crm_owner_name="سعد", crm_status="عميل نشط")
+        s.add(Contact(company_id=crm.id, kind="phone", value="+966554733003",
+                      source_url="https://crm.example", verified=True))
+        _user(s, REP1)
+        _user(s, REP2)
+
+
+def teardown_module():
+    with session_scope() as s:
+        bids = [b.id for b in s.scalars(select(TeamGiftBatch))]
+        if bids:
+            s.execute(delete(TeamGiftLead).where(TeamGiftLead.batch_id.in_(bids)))
+            s.execute(delete(TeamGiftBatch).where(TeamGiftBatch.id.in_(bids)))
+        if _cids:
+            s.execute(delete(Activity).where(Activity.company_id.in_(_cids)))
+            s.execute(delete(Contact).where(Contact.company_id.in_(_cids)))
+            s.execute(delete(Company).where(Company.id.in_(_cids)))
+        if _uids:
+            s.execute(delete(Notification).where(Notification.user_id.in_(_uids)))
+        # لا نحذف المستخدمين: جداول الدخول (LoginCode/LoginSession/AuditLog) تشير إليهم؛ يُعاد استخدامهم بالبريد.
+
+
+# ---------------------------------------------------------------- القراءة والمطابقة
+
+def test_parse_reads_sheet_by_header_names():
+    parsed = TG.parse_file(_make_xlsx(FILE1))
+    assert parsed["sheet"] == "فرص المبيعات"
+    assert parsed["as_of"] is not None and parsed["as_of"].year == 2026 and parsed["as_of"].month == 12
+    assert len(parsed["rows"]) == 4
+    r0 = parsed["rows"][0]
+    assert r0["name"] == "شركة المقاولات الحالية"
+    assert r0["sector"] == "مقاولات" and r0["city"] == "الرياض"
+    assert r0["mobile_e164"] == "+966554733003"       # من «الجوال الموحّد»
+    assert r0["mobile"] == "0554733003"                # معروض كما ورد
+    assert parsed["rows"][1]["email"] == "info@newtrans.example"
+
+
+def test_parse_header_position_independent():
+    """تغيير مكان صف العناوين (الصف 3 بدل 6) لا يكسر القراءة — نعتمد الأسماء."""
+    data = _make_xlsx(FILE1[:2], headers_at=3)
+    parsed = TG.parse_file(data)
+    assert len(parsed["rows"]) == 2
+    assert parsed["rows"][0]["name"] == "شركة المقاولات الحالية"
+
+
+# ---------------------------------------------------------------- الدفعة: العدّ والتكرار والـCRM
+
+def test_batch_counts_and_crm_link():
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        batch, created = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "leads-day1.xlsx")
+        assert created is True
+        c = batch.counts
+        assert c["total"] == 4
+        assert c["needs_review"] == 1          # «منشأة بلا جوال»
+        assert c["new"] == 3                    # الثلاثة بأرقام
+        assert c["duplicate"] == 0
+        assert c["with_email"] == 1
+        # الربط بالـCRM عبر الجوال
+        lead0 = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == batch.id, TeamGiftLead.row_idx == 0))
+        assert lead0.crm_id == "C-777"
+        assert lead0.company_id is not None
+        assert lead0.crm_summary and "سعد" in lead0.crm_summary
+
+
+def test_reupload_same_file_is_idempotent():
+    data = _make_xlsx(FILE1)
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        b1, c1 = TG.get_or_create_batch(s, admin, data, "same.xlsx")
+        leads_before = len(list(s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == b1.id))))
+        b2, c2 = TG.get_or_create_batch(s, admin, data, "same-again.xlsx")
+        assert b2.id == b1.id and c2 is False       # نفس الدفعة، لم تُنشأ
+        leads_after = len(list(s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == b1.id))))
+        assert leads_after == leads_before          # لا صفوف مكررة
+
+
+def test_cross_batch_duplicate_flagged():
+    """ملف يوم آخر يحوي جوالًا ظهر في دفعة سابقة ⇒ يُعلَّم «ظهر سابقًا»."""
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "d1.xlsx")
+        day2 = [
+            ("مؤسسة النقل الجديدة", "النقليات والشحن", "جدة", "0501234567", "0501234567", "info@newtrans.example", "موقع المنشأة", "دليل الهيئة", "مكرر عبر الأيام."),
+            ("شركة جديدة تمامًا", "مقاولات العزل", "الطائف", "0567778899", "0567778899", "", None, "صفحة الرقم", "جديدة."),
+        ]
+        b2, _ = TG.get_or_create_batch(s, admin, _make_xlsx(day2, as_of="الأربعاء 16 ديسمبر 2026"), "d2.xlsx")
+        c = b2.counts
+        assert c["duplicate"] == 1 and c["new"] == 1
+        dup = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == b2.id, TeamGiftLead.row_idx == 0))
+        assert dup.flag == "duplicate" and dup.is_duplicate is True
+
+
+# ---------------------------------------------------------------- النشر والإشعار
+
+def test_publish_notifies_once():
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "pub.xlsx")
+        active = s.scalar(select(__import__("sqlalchemy").func.count(User.id)).where(User.active.is_(True),
+                          User.role.in_(("admin", "manager", "rep")))) or 0
+        n = TG.publish(s, batch, admin)
+        assert batch.status == "published" and batch.notified is True
+        assert n == active and n >= 3           # الأدمن + المندوبان على الأقل
+        # إعادة النشر لا تكرر الإشعار
+        n2 = TG.publish(s, batch, admin)
+        assert n2 == 0
+
+
+# ---------------------------------------------------------------- الاستلام والتواصل
+
+def test_claim_is_concurrency_safe():
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1 = s.scalar(select(User).where(User.email == REP1))
+        r2 = s.scalar(select(User).where(User.email == REP2))
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "claim.xlsx")
+        TG.publish(s, batch, admin)
+        lead = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == batch.id, TeamGiftLead.row_idx == 1))
+        ok1, _ = TG.claim(s, lead, r1)
+        assert ok1 is True and lead.claimed_by_id == r1.id
+        ok2, msg2 = TG.claim(s, lead, r2)
+        assert ok2 is False and r1.name in msg2     # لا يُسحب من الأول
+
+
+def test_touch_records_and_autoclaims():
+    from datetime import datetime
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1 = s.scalar(select(User).where(User.email == REP1))
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "touch.xlsx")
+        TG.publish(s, batch, admin)
+        lead = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == batch.id, TeamGiftLead.row_idx == 2))
+        ok, _ = TG.touch(s, lead, r1, "contacted", "اتصلت وطلبوا عرضًا", datetime(2026, 12, 20, 10, 0))
+        assert ok and lead.contact_status == "contacted"
+        assert lead.claimed_by_id == r1.id          # التسجيل يستلم تلقائيًا
+        assert lead.next_followup_at is not None
+        # تحديث ثانٍ يحفظ السابق في السجل
+        ok2, _ = TG.touch(s, lead, r1, "requested_offer", "أرسلت العرض", None)
+        assert ok2 and lead.contact_status == "requested_offer"
+        assert len(lead.history) == 1 and lead.history[0]["status"] == "contacted"
+        # أثر على سجل المنشأة إن كان مرتبطًا (الصف 2 غير مرتبط؛ نختبر الربط على lead CRM)
+
+
+# ---------------------------------------------------------------- الصلاحيات والمشاهدة عبر HTTP
+
+def test_http_permissions_and_shared_view():
+    data = _make_xlsx(FILE1)
+    admin_c = TestClient(app)
+    otp_login(admin_c, ADMIN, "admin")
+    # رفع من الإدارة
+    r = admin_c.post("/team-gift/upload", files={"file": ("leads.xlsx", data,
+                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                     follow_redirects=False)
+    assert r.status_code == 303
+    bid = int(r.headers["location"].rsplit("/", 1)[1])
+    # نشر
+    r = admin_c.post(f"/team-gift/{bid}/publish", follow_redirects=False)
+    assert r.status_code == 303
+
+    rep1_c = TestClient(app)
+    otp_login(rep1_c, REP1, "staff")
+    rep2_c = TestClient(app)
+    otp_login(rep2_c, REP2, "staff")
+
+    # موظف لا يصل لبوابة الإدارة (يُعاد توجيهه لتسجيل دخول الإدارة، لا يرى الصفحة)
+    radm = rep1_c.get("/team-gift", follow_redirects=False)
+    assert radm.status_code in (303, 307, 401, 403)
+    # كلا الموظفين يريان الدفعة المنشورة
+    p1 = rep1_c.get(f"/portal/team-gift?bid={bid}")
+    p2 = rep2_c.get(f"/portal/team-gift?bid={bid}")
+    assert p1.status_code == 200 and "مؤسسة النقل الجديدة" in p1.text
+    assert p2.status_code == 200 and "مؤسسة النقل الجديدة" in p2.text
+
+    # الموظف الأول يستلم عميلًا
+    with session_scope() as s:
+        lead = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid, TeamGiftLead.row_idx == 1))
+        lid = lead.id
+    r = rep1_c.post(f"/portal/team-gift/lead/{lid}/claim", follow_redirects=False)
+    assert r.status_code == 303
+    # يظهر للموظف الثاني أنه مُستلم باسم الأول
+    p2b = rep2_c.get(f"/portal/team-gift?bid={bid}")
+    assert "مستلم:" in p2b.text and "gift.rep1" in p2b.text

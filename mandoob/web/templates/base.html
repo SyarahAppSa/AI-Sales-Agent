@@ -17,6 +17,7 @@
   ('dash', 'grid', 'لوحة التحكم', '/', [], None),
   ('emerg', 'bell', 'لوحة طوارئ', '/emergency', [], 'emergency'),
   ('sec', 'shield', 'مركز الرقابة والأمن', '/security', [], 'security_center'),
+  ('gift', 'building', '🎁 هدية الفريق', '/team-gift', [], None),
   ('mkt', 'chart', 'مركز التسويق الذكي', '/marketing', [], 'marketing_center'),
   ('aicost', 'dollar', 'تكلفة الذكاء الاصطناعي', '/ai-costs', [], 'sec_ai_costs'),
   ('social', 'users', 'مواقع التواصل الاجتماعي', '/social', [], 'sec_social'),
@@ -33,6 +34,7 @@
   ('admin', 'settings', 'الإدارة والإعدادات', None, [('/staff', 'الموظفون والصلاحيات'), ('/team', 'قواعد التوزيع'),
       ('/mail', 'ربط بريد الشركة'), ('/notifications', 'التنبيهات'), ('/runs', 'سجل التشغيل'), ('/settings', 'الإعدادات العامة')], 'sec_admin'),
 ] %}{% else %}{% set groups = [
+  ('gift', 'building', '🎁 هدية الفريق', '/portal/team-gift', [], None),
   ('crm', 'building', 'عملاء CRM', '/portal/crm', [], None),
   ('cust', 'building', 'العملاء والشركات', None, [('/portal', 'عملائي ومتابعاتي'), ('/portal/officials', 'موظفو الشركات'),
       ('/portal/lists', 'قائمة عملاء إدارية')], None),

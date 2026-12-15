@@ -1145,3 +1145,73 @@ class MarketingSend(Base):
     complained_at: Mapped[Optional[datetime]] = mapped_column(DateTime)  # شكوى سبام
     open_count: Mapped[int] = mapped_column(Integer, default=0)
     click_count: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# ---------------------------------------------------------------- «🎁 هدية الفريق»
+# ملف Excel يومي من الإدارة بفرص مبيعات جديدة (ورقة «فرص المبيعات»). ترفعه الإدارة مرة واحدة،
+# ويراه كل الموظفين مباشرة مع «استلام العميل» وتسجيل التواصل. جداول جديدة مستقلة — لا تمسّ شيئًا قائمًا.
+
+
+class TeamGiftBatch(Base):
+    """دفعة «هدية الفريق» — ملف يوم واحد. البصمة (sha256) تمنع تكرار نفس الملف: إعادة رفعه تعيد الدفعة نفسها
+    فتُحفظ الملاحظات والإسنادات ولا يُرسَل إشعار مكرر."""
+    __tablename__ = "team_gift_batches"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(200), default="")
+    as_of: Mapped[date] = mapped_column(Date, index=True)  # يوم الدفعة (من الملف إن وُجد، وإلا يوم الرفع) بتوقيت الرياض
+    source_filename: Mapped[str] = mapped_column(String(300), default="")
+    file_sha256: Mapped[str] = mapped_column(String(64), index=True, default="")
+    sheet: Mapped[str] = mapped_column(String(100), default="")
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)  # draft / published
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)  # {total, new, duplicate, needs_review, with_email}
+    uploaded_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
+    uploaded_by_name: Mapped[str] = mapped_column(String(120), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    published_by_name: Mapped[str] = mapped_column(String(120), default="")
+    notified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class TeamGiftLead(Base):
+    """فرصة مبيعات واحدة داخل دفعة. «استلام العميل» (claimed_*) يظهر للجميع ويمنع ازدواج التواصل.
+    يُربط بسجل المنشأة في المنصة إن طابق الجوال/البريد، ويُظهر بيانات الـCRM إن كان عميلًا حاليًا."""
+    __tablename__ = "team_gift_leads"
+    __table_args__ = (
+        Index("ix_tgift_batch_idx", "batch_id", "row_idx"),
+        Index("ix_tgift_dedupe", "dedupe_key"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[int] = mapped_column(ForeignKey("team_gift_batches.id"), index=True)
+    row_idx: Mapped[int] = mapped_column(Integer, default=0)  # ترتيب الصف في الملف
+    dedupe_key: Mapped[str] = mapped_column(String(64), default="")  # الجوال بصيغة E.164 (أو الاسم الموحّد عند غيابه)
+    # بيانات الفرصة كما وردت في الملف
+    name: Mapped[str] = mapped_column(String(300), default="")
+    sector: Mapped[str] = mapped_column(String(200), default="")
+    city: Mapped[str] = mapped_column(String(120), default="")
+    mobile_display: Mapped[str] = mapped_column(String(80), default="")   # «الجوال كما نُشر»
+    mobile: Mapped[str] = mapped_column(String(40), default="")           # «الجوال الموحّد» كما ورد (للعرض كاملًا بسطر واحد)
+    mobile_e164: Mapped[str] = mapped_column(String(40), default="")      # صيغة موحّدة للمطابقة فقط
+    email: Mapped[Optional[str]] = mapped_column(String(200))
+    website: Mapped[Optional[str]] = mapped_column(String(300))           # «الموقع الرسمي»
+    mobile_source: Mapped[Optional[str]] = mapped_column(String(120))     # «مصدر الجوال»
+    fit_reason: Mapped[str] = mapped_column(Text, default="")             # «سبب الملاءمة»
+    # الربط بالمنصة والـCRM
+    company_id: Mapped[Optional[int]] = mapped_column(ForeignKey("companies.id"))
+    crm_id: Mapped[Optional[str]] = mapped_column(String(80), index=True)
+    crm_summary: Mapped[Optional[str]] = mapped_column(Text)              # لقطة آخر تواصل في الـCRM/المنصة (للعرض)
+    # حالة التكرار عبر الدفعات
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False)
+    dup_of_lead_id: Mapped[Optional[int]] = mapped_column(Integer)
+    flag: Mapped[str] = mapped_column(String(20), default="new")          # new / duplicate / review
+    # استلام العميل (أول من يضغط يملكه) — يظهر للجميع
+    claimed_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), index=True)
+    claimed_by_name: Mapped[str] = mapped_column(String(120), default="")
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # تسجيل التواصل
+    contact_status: Mapped[Optional[str]] = mapped_column(String(20))     # contacted / no_answer / requested_offer
+    note: Mapped[str] = mapped_column(String(500), default="")
+    next_followup_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    touched_by_id: Mapped[Optional[int]] = mapped_column(Integer)
+    touched_by_name: Mapped[str] = mapped_column(String(120), default="")
+    touched_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    history: Mapped[list] = mapped_column(JSON, default=list)

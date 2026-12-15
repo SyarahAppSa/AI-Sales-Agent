@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block title %}رفع هدية الفريق — فرص المبيعات{% endblock %}{% block content %}
+<div class="dash-head"><div><h1>🎁 رفع هدية الفريق</h1>
+<div class="date">ارفع ملف اليوم (ورقة «فرص المبيعات»). نقرأ الأعمدة بأسمائها مهما تغيّر ترتيبها، ونعرض لك الجديد والمكرر والذي يحتاج مراجعة قبل النشر.</div></div>
+<div><a class="btn ghost" href="/team-gift">↩ هدية الفريق</a></div></div>
+
+<form method="post" action="/team-gift/upload" enctype="multipart/form-data">
+<div class="card"><div class="head2"><h2>ملف اليوم</h2></div>
+  <p class="small muted">صيغة Excel (.xlsx). نبحث عن ورقة باسم «فرص المبيعات» (أو أول ورقة)، ونعتمد على عناوين الأعمدة: المنشأة · القطاع · المدينة · الجوال · البريد المؤسسي · الموقع الرسمي · مصدر الجوال · سبب الملاءمة.</p>
+  <div class="field"><label>اختر الملف</label>
+    <input type="file" name="file" accept=".xlsx" required></div>
+  <button class="btn">رفع الملف ومعاينته</button>
+  <p class="small muted" style="margin-top:8px">إعادة رفع نفس الملف تعيد الدفعة نفسها دون تكرار — تبقى الملاحظات والإسنادات ولا يتكرر الإشعار.</p>
+</div>
+</form>
+{% endblock %}

@@ -1,0 +1,132 @@
+{% extends "base.html" %}{% block title %}🎁 هدية الفريق{% endblock %}{% block content %}
+{% set flag_badge = {'new':('ok','جديد'),'duplicate':('','ظهر سابقًا'),'review':('warn','يحتاج مراجعة')} %}
+<div class="dash-head"><div><h1>🎁 هدية الفريق</h1>
+<div class="date">فرص مبيعات اليوم — عملاء متحقّق منهم جاهزون للتواصل. استلم العميل أولًا حتى لا يكرر زميلك الاتصال، ثم سجّل النتيجة.</div></div>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+  {% if is_admin_view %}<a class="btn" href="/team-gift/upload">⬆ رفع ملف اليوم</a>{% endif %}
+</div></div>
+
+{% if not batch %}
+<div class="card"><p class="small muted">{% if is_admin_view %}لا توجد دفعات بعد. اضغط «رفع ملف اليوم» لبدء أول هدية.{% else %}لا توجد هدية منشورة بعد. سيصلك إشعار فور نشر دفعة اليوم.{% endif %}</p></div>
+{% else %}
+
+{# ---------- ترويسة الدفعة + العدّادات ---------- #}
+{% set st = batch.status %}
+<div class="card" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between">
+  <div>
+    <b>{{ batch.title }}</b>
+    {% if st == 'published' %}<span class="pill ok sm">منشورة</span>{% else %}<span class="pill warn sm">مسودّة — لم تُنشر بعد</span>{% endif %}
+    <div class="small muted">رفعها {{ batch.uploaded_by_name }} · {{ fmt(batch.created_at) }}{% if batch.published_at %} · نُشرت {{ fmt(batch.published_at) }}{% endif %}</div>
+  </div>
+  {% if is_admin_view and st != 'published' %}
+  <form method="post" action="/team-gift/{{ batch.id }}/publish" onsubmit="return confirm('نشر هدية الفريق وإشعار كل الفريق؟')">
+    <button class="btn">🚀 نشر هدية الفريق</button></form>
+  {% endif %}
+</div>
+
+{% set c = batch.counts or {} %}
+<div class="stat-row" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin:10px 0">
+  <div class="card stat"><div class="small muted">الإجمالي</div><div class="big">{{ c.get('total',0) }}</div></div>
+  <div class="card stat"><div class="small muted">جديدة</div><div class="big" style="color:var(--ok)">{{ c.get('new',0) }}</div></div>
+  <div class="card stat"><div class="small muted">ظهرت سابقًا</div><div class="big">{{ c.get('duplicate',0) }}</div></div>
+  <div class="card stat"><div class="small muted">تحتاج مراجعة</div><div class="big" style="color:var(--warn)">{{ c.get('needs_review',0) }}</div></div>
+  <div class="card stat"><div class="small muted">ببريد مؤسسي</div><div class="big">{{ c.get('with_email',0) }}</div></div>
+</div>
+
+{# ---------- الأرشيف + البحث + الفلاتر ---------- #}
+<form method="get" action="{{ base }}" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+  {% if batches|length > 1 %}
+  <div class="field" style="margin:0"><label>الدفعة</label>
+    <select name="bid" onchange="this.form.submit()">
+      {% for b in batches %}<option value="{{ b.id }}" {{ 'selected' if b.id == batch.id }}>{{ b.title }}{% if b.status != 'published' %} (مسودّة){% endif %}</option>{% endfor %}
+    </select></div>
+  {% else %}<input type="hidden" name="bid" value="{{ batch.id }}">{% endif %}
+  <div class="field" style="margin:0;flex:1;min-width:180px"><label>بحث باسم المنشأة</label>
+    <input name="q" value="{{ q }}" placeholder="اكتب اسم المنشأة"></div>
+  <div class="field" style="margin:0"><label>المدينة</label>
+    <select name="city"><option value="">الكل</option>{% for ct in filters.cities %}<option value="{{ ct }}" {{ 'selected' if ct == city }}>{{ ct }}</option>{% endfor %}</select></div>
+  <div class="field" style="margin:0"><label>القطاع</label>
+    <select name="sector"><option value="">الكل</option>{% for sc in filters.sectors %}<option value="{{ sc }}" {{ 'selected' if sc == sector }}>{{ sc }}</option>{% endfor %}</select></div>
+  <button class="btn ghost">تطبيق</button>
+  {% if q or city or sector %}<a class="btn ghost" href="{{ base }}?bid={{ batch.id }}">مسح</a>{% endif %}
+</form>
+
+<div class="small muted" style="margin:6px 2px">عرض {{ leads|length }} من {{ total }} منشأة</div>
+
+{# ---------- بطاقات الفرص ---------- #}
+{% if not leads %}<div class="card"><p class="small muted">لا توجد نتائج مطابقة.</p></div>{% endif %}
+{% for l in leads %}
+{% set claim_url = ('/team-gift/' ~ batch.id ~ '/lead/' ~ l.id ~ '/claim') if is_admin_view else ('/portal/team-gift/lead/' ~ l.id ~ '/claim') %}
+{% set touch_url = ('/team-gift/' ~ batch.id ~ '/lead/' ~ l.id ~ '/touch') if is_admin_view else ('/portal/team-gift/lead/' ~ l.id ~ '/touch') %}
+<div class="card lead" style="margin-bottom:10px">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:baseline;justify-content:space-between">
+    <div><b style="font-size:16px">{{ l.name or '—' }}</b>
+      <span class="pill {{ flag_badge.get(l.flag,('','?'))[0] }} sm">{{ flag_badge.get(l.flag,('','?'))[1] }}</span>
+      {% if l.crm_id %}<span class="pill sm">عميل CRM حالي</span>{% endif %}
+    </div>
+    <div class="small muted">{{ l.sector or '—' }}{% if l.city %} · {{ l.city }}{% endif %}</div>
+  </div>
+
+  <div class="lead-data" style="margin-top:8px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:6px 18px">
+    <div class="small"><span class="muted">الجوال:</span>
+      {% set mob = l.mobile or l.mobile_display %}
+      {% if mob %}<a class="tel" dir="ltr" style="white-space:nowrap" href="tel:{{ l.mobile_e164 or mob }}">{{ mob }}</a>{% else %}—{% endif %}
+      {% if l.mobile_source %}<span class="muted"> ({{ l.mobile_source }})</span>{% endif %}
+    </div>
+    <div class="small"><span class="muted">البريد المؤسسي:</span>
+      {% if l.email %}<a class="ltr" href="mailto:{{ l.email }}">{{ l.email }}</a>{% else %}<span class="muted">غير متوفر</span>{% endif %}
+    </div>
+    <div class="small"><span class="muted">الموقع الرسمي:</span> {{ l.website or '—' }}</div>
+  </div>
+
+  {% if l.fit_reason %}<div class="small" style="margin-top:6px"><span class="muted">سبب الملاءمة:</span> {{ l.fit_reason }}</div>{% endif %}
+  {% if l.crm_summary %}<div class="small" style="margin-top:4px;color:var(--brand)"><span class="muted">الـCRM:</span> {{ l.crm_summary }}{% if is_admin_view and l.company_id %} · <a href="/companies/{{ l.company_id }}">فتح السجل</a>{% endif %}</div>{% endif %}
+
+  {# ---- الاستلام ---- #}
+  <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    {% if l.claimed_by_id %}
+      <span class="pill ok sm">مستلم: {{ l.claimed_by_name }}</span>
+      <span class="small muted">منذ {{ fmt(l.claimed_at) }}</span>
+    {% elif can_claim and st == 'published' %}
+      <form method="post" action="{{ claim_url }}"><button class="btn sm">✋ استلام العميل</button></form>
+    {% elif st != 'published' %}
+      <span class="small muted">الاستلام يبدأ بعد النشر</span>
+    {% endif %}
+    {% if l.contact_status %}
+      <span class="pill sm">{{ touch_status.get(l.contact_status, l.contact_status) }}</span>
+      {% if l.touched_by_name %}<span class="small muted">— {{ l.touched_by_name }} · {{ fmt(l.touched_at) }}</span>{% endif %}
+    {% endif %}
+  </div>
+  {% if l.note %}<div class="small" style="margin-top:4px"><span class="muted">ملاحظة:</span> {{ l.note }}</div>{% endif %}
+  {% if l.next_followup_at %}<div class="small" style="margin-top:2px"><span class="muted">متابعة قادمة:</span> {{ fmt(l.next_followup_at) }}</div>{% endif %}
+
+  {# ---- تسجيل التواصل (لمن استلمه أو الإدارة) ---- #}
+  {% if can_claim and st == 'published' and (not l.claimed_by_id or l.claimed_by_id == user.id or is_admin_view) %}
+  <details style="margin-top:8px"><summary class="btn sm ghost" style="display:inline-block">تسجيل التواصل / تحديث</summary>
+    <form method="post" action="{{ touch_url }}" style="margin-top:8px;display:grid;gap:6px;max-width:520px">
+      <div class="field" style="margin:0"><label>النتيجة</label>
+        <select name="status" required><option value="">اختر…</option>
+          {% for k,v in touch_status.items() %}<option value="{{ k }}" {{ 'selected' if l.contact_status == k }}>{{ v }}</option>{% endfor %}
+        </select></div>
+      <div class="field" style="margin:0"><label>ملاحظة</label><input name="note" value="{{ l.note }}" maxlength="500" placeholder="ملخص المكالمة أو الطلب"></div>
+      <div class="field" style="margin:0"><label>موعد المتابعة (اختياري)</label>
+        <input type="datetime-local" name="next_at"></div>
+      {% if l.claimed_by_id and l.claimed_by_id != user.id and is_admin_view %}<input type="hidden" name="confirm" value="1">{% endif %}
+      <button class="btn sm">حفظ — يظهر لكل الفريق</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+{% endfor %}
+
+{# ---------- ترقيم ---------- #}
+{% if pages > 1 %}
+<div class="pager" style="display:flex;gap:6px;justify-content:center;margin:12px 0">
+  {% set qs = 'bid=' ~ batch.id ~ (('&q=' ~ q) if q else '') ~ (('&city=' ~ city) if city else '') ~ (('&sector=' ~ sector) if sector else '') %}
+  {% if page > 1 %}<a class="btn ghost sm" href="{{ base }}?{{ qs }}&page={{ page-1 }}">السابق</a>{% endif %}
+  <span class="small muted" style="align-self:center">صفحة {{ page }} من {{ pages }}</span>
+  {% if page < pages %}<a class="btn ghost sm" href="{{ base }}?{{ qs }}&page={{ page+1 }}">التالي</a>{% endif %}
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}
