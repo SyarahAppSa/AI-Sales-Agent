@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
+import socket
 from dataclasses import dataclass, field
 from html import unescape
 from html.parser import HTMLParser
@@ -21,6 +23,41 @@ from ..normalize import (GENERIC_EMAIL_DOMAINS, domain_of, normalize_email, norm
 from .base import FoundContact
 
 log = logging.getLogger(__name__)
+
+
+class BlockedURL(httpx.HTTPError):
+    """رابط رُفض لأسباب أمنية (SSRF) — وريث HTTPError ليلتقطه معالجو الزاحف القائمون."""
+
+
+def _ip_is_public(ip_str: str) -> bool:
+    """عنوان IP قابل للتوجيه العام فقط (يرفض الخاص/الحلقي/link-local/المحجوز/multicast)."""
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return not (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_multicast or ip.is_reserved or ip.is_unspecified)
+
+
+def _host_is_safe(host: str) -> bool:
+    """يحلّ المضيف ويتأكد أن كل عناوينه عامة (يمنع DNS rebinding لعنوان داخلي)."""
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, UnicodeError, ValueError):
+        return False
+    addrs = {info[4][0] for info in infos}
+    return bool(addrs) and all(_ip_is_public(a) for a in addrs)
+
+
+def url_is_safe(url: str) -> bool:
+    """يقبل http/https بمضيف يحلّ إلى عناوين عامة فقط — حارس SSRF قبل أي جلب."""
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return False
+    if u.scheme not in ("http", "https") or not u.hostname:
+        return False
+    return _host_is_safe(u.hostname)
 
 CONTACT_HINTS = ["contact", "اتصل", "تواصل", "اتصال", "about", "من-نحن", "من نحن", "branches", "فروع",
                  "locations", "support", "customer", "عملاء", "corporate", "business", "الشركات", "b2b"]
@@ -139,19 +176,34 @@ class SiteResult:
 
 
 class Crawler:
+    MAX_REDIRECTS = 5
+
     def __init__(self, http: httpx.Client | None = None, max_pages: int = 6):
-        self.http = http or httpx.Client(timeout=20, follow_redirects=True,
+        # follow_redirects=False عمدًا: نتبع التحويلات يدويًا ونتحقق من كل قفزة ضد SSRF.
+        self.http = http or httpx.Client(timeout=20, follow_redirects=False,
                                          headers={"User-Agent": settings.crawler_user_agent,
                                                   "Accept-Language": "ar,en;q=0.8"})
         self.max_pages = max_pages
         self._robots: dict[str, RobotFileParser | None] = {}
+
+    def _safe_get(self, url: str) -> httpx.Response:
+        """جلب مع حارس SSRF على كل قفزة تحويل: يرفض غير http/https وأي مضيف يحلّ لعنوان داخلي."""
+        for _ in range(self.MAX_REDIRECTS + 1):
+            if not url_is_safe(url):
+                raise BlockedURL(f"رُفض رابط غير آمن (SSRF): {urlparse(url).hostname or url!r}")
+            r = self.http.get(url)
+            if r.is_redirect and r.headers.get("location"):
+                url = urljoin(url, r.headers["location"])
+                continue
+            return r
+        raise BlockedURL("تجاوز عدد التحويلات المسموح")
 
     def _allowed(self, url: str) -> bool:
         host = urlparse(url).scheme + "://" + (urlparse(url).hostname or "")
         if host not in self._robots:
             rp = RobotFileParser()
             try:
-                r = self.http.get(host + "/robots.txt")
+                r = self._safe_get(host + "/robots.txt")
                 if r.status_code == 200:
                     rp.parse(r.text.splitlines())
                 else:
@@ -166,7 +218,7 @@ class Crawler:
         if not self._allowed(url):
             log.info("robots.txt يمنع %s", url)
             return None
-        r = self.http.get(url)
+        r = self._safe_get(url)
         ctype = r.headers.get("content-type", "")
         if r.status_code != 200 or "html" not in ctype:
             return None
