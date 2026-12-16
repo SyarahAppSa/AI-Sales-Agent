@@ -4998,7 +4998,7 @@ async def team_gift_upload(request: Request, file: UploadFile = File(...),
     if r["dup_file"]:
         flash(request, f"هذا الملف مرفوع سابقًا في «{batch.title}» — حُفظت كل الملاحظات والإسنادات ولم يتكرر شيء.", "ok")
     elif r["created"]:
-        flash(request, f"أُنشئت هدية اليوم: أُضيفت {r['added']} منشأة"
+        flash(request, f"بدأت «{batch.title}»: أُضيفت {r['added']} منشأة"
                        + (f" (تجاوزت {r['skipped']} مكررة)" if r['skipped'] else "")
                        + f" — الإجمالي {c.get('total',0)} (جديدة {c.get('new',0)}، تحتاج مراجعة {c.get('needs_review',0)}).")
     else:

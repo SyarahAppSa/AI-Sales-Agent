@@ -292,11 +292,11 @@ def _find_batch_for_file(s, data: bytes) -> TeamGiftBatch | None:
 
 
 def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
-    """يستوعب ملفًا في «هدية اليوم» الواحدة (حسب تاريخ الدفعة): ينشئها أول مرة ثم يُضيف ملفات اليوم التالية إليها.
+    """يستوعب ملفًا في «هدية الفريق» الواحدة التراكمية: كل رفع يُضاف لنفس الهدية الجارية.
 
-    - إعادة رفع نفس الملف (بصمة sha) = لا شيء (الدفعة نفسها، بلا تكرار ولا إشعار).
-    - عميل موجود في الدفعة نفسها (من ملف سابق اليوم) = يُتجاوز (منع التكرار بين الملفات).
-    - عميل ظهر في دفعة يوم آخر = يُضاف ويُعلَّم «ظهر سابقًا».
+    - إعادة رفع نفس الملف (بصمة sha) = لا شيء (بلا تكرار ولا إشعار).
+    - عميل موجود سلفًا في الهدية = يُتجاوز (لا يُحذف ولا يُكرَّر).
+    - عميل جديد = يُضاف؛ الإجمالي = السابق + الجديد، يراه كل الموظفين في قائمة واحدة.
     يعيد: {batch, created, dup_file, added, skipped, counts, notified}.
     """
     # 1) رفع متكرر لنفس الملف
@@ -307,26 +307,24 @@ def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
 
     sha = file_sha256(data)
     parsed = parse_file(data)
-    as_of = parsed["as_of"] or riyadh_today()
+    today = riyadh_today()
 
-    # 2) دفعة اليوم نفسها (حسب التاريخ) أو إنشاؤها
-    batch = s.scalar(select(TeamGiftBatch).where(TeamGiftBatch.as_of == as_of).order_by(TeamGiftBatch.id.desc()))
+    # 2) الهدية الجارية الواحدة (أحدث دفعة غير مدموجة) أو إنشاؤها — تراكمية، لا تنقسم حسب التاريخ
+    batch = s.scalar(select(TeamGiftBatch).where(TeamGiftBatch.status != "merged").order_by(TeamGiftBatch.id.desc()))
     created = batch is None
     if created:
-        from .timeutil import fmt_date
         batch = TeamGiftBatch(
-            title=f"هدية الفريق — {fmt_date(as_of)}",
-            as_of=as_of, source_filename=source_filename[:300], file_sha256=sha,
+            title="هدية الفريق", as_of=today, source_filename=source_filename[:300], file_sha256=sha,
             sheet=parsed["sheet"], status="draft",
             uploaded_by=user.id, uploaded_by_name=user.name, sources=[])
         s.add(batch)
         s.flush()
+    else:
+        batch.as_of = today   # تاريخ آخر إضافة (نضارة العرض فقط، لا يؤثر على التجميع)
 
-    # مفاتيح هذه الدفعة (منع التكرار بين الملفات) ومفاتيح الدفعات الأخرى (علامة «ظهر سابقًا»)
+    # مفاتيح الهدية الحالية لمنع التكرار: العميل الموجود يُتجاوز، لا يُحذف ولا يُكرَّر
     this_keys = {k for (k,) in s.execute(
         select(TeamGiftLead.dedupe_key).where(TeamGiftLead.batch_id == batch.id, TeamGiftLead.dedupe_key != ""))}
-    other_keys = {k for (k,) in s.execute(
-        select(TeamGiftLead.dedupe_key).where(TeamGiftLead.dedupe_key != "", TeamGiftLead.batch_id != batch.id))}
     start_idx = (s.scalar(select(func.max(TeamGiftLead.row_idx)).where(TeamGiftLead.batch_id == batch.id)) or -1) + 1
 
     # مطابقة مجمّعة بالمنصة/الـCRM: استعلامان (مُجزّآن) بدل استعلام لكل صف — يقضي على N+1
@@ -374,8 +372,6 @@ def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
             continue
         if not r["name"] or not has_contact:
             flag = "review"
-        elif key in other_keys:
-            flag = "duplicate"
         else:
             flag = "new"
         this_keys.add(key)
@@ -389,7 +385,7 @@ def ingest_file(s, user: User, data: bytes, source_filename: str) -> dict:
             company_id=(company.id if company else None),
             crm_id=(company.crm_id if company and company.crm_id else None),
             crm_summary=_crm_summary(company) if company else None,
-            is_duplicate=(flag == "duplicate"), flag=flag))
+            is_duplicate=False, flag=flag))
         added += 1
 
     srcs = list(batch.sources or [])

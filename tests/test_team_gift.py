@@ -101,6 +101,17 @@ def setup_module():
         _user(s, REP2)
 
 
+def _clear_gifts():
+    with session_scope() as s:
+        s.execute(delete(TeamGiftLead))
+        s.execute(delete(TeamGiftBatch))
+
+
+def setup_function():
+    # الهدية تراكمية (دفعة واحدة جارية)؛ ننظّف قبل كل اختبار ليبدأ من هدية فارغة.
+    _clear_gifts()
+
+
 def teardown_module():
     with session_scope() as s:
         bids = [b.id for b in s.scalars(select(TeamGiftBatch))]
@@ -171,20 +182,33 @@ def test_reupload_same_file_is_idempotent():
         assert leads_after == leads_before          # لا صفوف مكررة
 
 
-def test_cross_batch_duplicate_flagged():
-    """ملف يوم آخر يحوي جوالًا ظهر في دفعة سابقة ⇒ يُعلَّم «ظهر سابقًا»."""
+def test_cross_file_existing_customer_is_skipped_not_duplicated():
+    """الهدية تراكمية: ملف لاحق (ولو بتاريخ مختلف) يُدمج في نفس الهدية الواحدة؛
+    العميل الموجود سلفًا يُتجاوز (لا يُحذف السابق ولا يتكرر)، والجديد يُضاف للإجمالي."""
     with session_scope() as s:
         admin = s.scalar(select(User).where(User.email == ADMIN))
-        TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "d1.xlsx")
+        r1 = TG.ingest_file(s, admin, _make_xlsx(FILE1), "d1.xlsx")
+        assert r1["created"] is True
+        bid = r1["batch"].id
+        total_before = r1["counts"]["total"]
         day2 = [
             ("مؤسسة النقل الجديدة", "النقليات والشحن", "جدة", "0501234567", "0501234567", "info@newtrans.example", "موقع المنشأة", "دليل الهيئة", "مكرر عبر الأيام."),
             ("شركة جديدة تمامًا", "مقاولات العزل", "الطائف", "0567778899", "0567778899", "", None, "صفحة الرقم", "جديدة."),
         ]
-        b2, _ = TG.get_or_create_batch(s, admin, _make_xlsx(day2, as_of="الأربعاء 16 ديسمبر 2026"), "d2.xlsx")
-        c = b2.counts
-        assert c["duplicate"] == 1 and c["new"] == 1
-        dup = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == b2.id, TeamGiftLead.row_idx == 0))
-        assert dup.flag == "duplicate" and dup.is_duplicate is True
+        r2 = TG.ingest_file(s, admin, _make_xlsx(day2, as_of="الأربعاء 16 ديسمبر 2026"), "d2.xlsx")
+        # نفس الهدية التراكمية — لا دفعة جديدة
+        assert r2["created"] is False and r2["batch"].id == bid
+        # العميل المكرر (0501234567) تُجووز، والجديد أُضيف
+        assert r2["added"] == 1 and r2["skipped"] == 1
+        # الإجمالي = السابق + الجديد، ولا توجد علامة «مكرر» إطلاقًا
+        assert r2["counts"]["total"] == total_before + 1
+        assert r2["counts"]["duplicate"] == 0
+        assert not any(ld.flag == "duplicate" or ld.is_duplicate
+                       for ld in s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid)))
+        # الصف الجديد موجود؛ المكرر لم يُنشئ صفًّا ثانيًا بنفس الجوال
+        same_phone = list(s.scalars(select(TeamGiftLead).where(
+            TeamGiftLead.batch_id == bid, TeamGiftLead.mobile_e164 == "+966501234567")))
+        assert len(same_phone) == 1
 
 
 def test_same_day_files_merge_into_one_gift():
