@@ -534,6 +534,10 @@ tr.sev-high>td{background:color-mix(in srgb,var(--err-soft) 55%,transparent)}
 body:has(.login){background:linear-gradient(160deg,var(--brand-dark) 0%,var(--deep) 60%,#3a2d70 100%);min-height:100vh}
 body:has(.login) .pubbar a{color:#EDE8F5}
 body:has(.login) .pubbar a.on{color:#fff}
+/* مبدّل اللغة في شاشة الدخول داخل حبّة بيضاء (--panel)، لا على خلفية البطل الداكنة:
+   نُعيد ألوان الحبّة العادية حتى لا يصير الوسم النشط أبيض على أبيض. */
+body:has(.login) .pubbar .langsw a{color:var(--muted)}
+body:has(.login) .pubbar .langsw a.on{color:var(--brand)}
 .login.card{box-shadow:0 24px 70px rgba(22,17,36,.5);border:1px solid rgba(192,177,215,.35)}
 .login .logo .ar{color:var(--brand)}
 /* غلاف التقرير وملخّص الأرقام بالتدرّج الداكن */
