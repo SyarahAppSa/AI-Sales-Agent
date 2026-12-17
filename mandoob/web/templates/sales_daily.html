@@ -1,0 +1,77 @@
+{% extends "base.html" %}{% block title %}تقرير فريق المبيعات اليومي — سيارة اب{% endblock %}{% block content %}
+<div class="top"><div><h1>تقرير فريق المبيعات اليومي</h1>
+  <p class="sub" style="margin:0">{{ fmt_date(day) }} — عروض أُرسلت، عملاء ردّوا، ومتابعات متأخرة لكل موظف.</p></div>
+<form method="get" action="/sales-daily" class="row" style="flex:0 0 auto;gap:8px;align-items:end">
+  <div class="field" style="margin:0"><label class="small">اليوم</label>
+    <input type="date" name="day" value="{{ day.isoformat() }}" max="{{ today.isoformat() }}" onchange="this.form.submit()"></div>
+  <div class="field" style="margin:0"><label class="small">الموظف</label>
+    <select name="owner" onchange="this.form.submit()"><option value="">كل الفريق</option>
+      {% for u in roster %}<option value="{{ u.id }}" {{ 'selected' if owner == u.id }}>{{ u.name }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn">عرض</button></noscript>
+</form></div>
+
+<div class="cards3">
+  <div class="card stat"><div class="n">{{ rep.totals.quotes }}</div><div class="l">عروض أُرسلت اليوم</div></div>
+  <div class="card stat"><div class="n">{{ rep.totals.replies }}</div><div class="l">عملاء ردّوا اليوم</div></div>
+  <div class="card stat"><div class="n {{ 'warn' if rep.totals.overdue }}">{{ rep.totals.overdue }}</div><div class="l">متابعات متأخرة</div></div>
+</div>
+
+{% for row in rep.rows %}
+<div class="card">
+  <div class="head2" style="align-items:center"><h2 style="margin:0">{{ row.emp.name }}
+    <span class="small muted">{% if row.emp.team %}· {{ row.emp.team }}{% endif %}</span></h2>
+    <div class="row small" style="gap:6px"><span class="pill info">{{ row.quotes_sent }} عرض</span>
+      <span class="pill ok">{{ row.replies_count }} رد</span>
+      <span class="pill {{ 'err' if row.overdue_count else '' }}">{{ row.overdue_count }} متأخرة</span></div></div>
+
+  {% if row.quotes_sent or row.replies_count or row.overdue_count %}
+  <div class="sd-grid">
+    <div>
+      <h3 class="sd-h">العروض المرسلة اليوم</h3>
+      {% if row.quotes %}<ul class="sd-list">
+        {% for q in row.quotes %}<li><a href="/quotes/{{ q.doc_id }}"><b dir="ltr">#{{ q.number }}</b></a>
+          — <span translate="no">{{ q.company }}</span>
+          <div class="small muted">{{ fmt(q.last_at) }}{% if q.count > 1 %} · <span class="pill warn">أُعيد الإرسال {{ q.count }}×</span> (يُحتسب عرضًا واحدًا){% endif %}</div></li>{% endfor %}
+      </ul>{% else %}<p class="small muted">لا عروض اليوم.</p>{% endif %}
+    </div>
+    <div>
+      <h3 class="sd-h">ردّوا اليوم</h3>
+      {% if row.replies %}<ul class="sd-list">
+        {% for r in row.replies %}<li>{% if r.company_id %}<a href="/companies/{{ r.company_id }}"><b><span translate="no">{{ r.name }}</span></b></a>{% else %}<b><span translate="no">{{ r.name }}</span></b>{% endif %}
+          <div class="small muted">{{ fmt(r.at) }}{% if r.number %} · على العرض <span dir="ltr">#{{ r.number }}</span>{% endif %}</div></li>{% endfor %}
+      </ul>{% else %}<p class="small muted">لا ردود اليوم.</p>{% endif %}
+    </div>
+  </div>
+
+  {% if row.overdue %}
+  <h3 class="sd-h" style="margin-top:12px">المتابعات المتأخرة (الأكثر تأخّرًا أولًا)</h3>
+  <div class="tablewrap"><table>
+    <tr><th>العميل</th><th>المسؤول</th><th>الموعد الفائت</th><th>مدة التأخّر</th><th>آخر تواصل</th><th></th></tr>
+    {% for o in row.overdue %}<tr>
+      <td><a href="/companies/{{ o.company.id }}"><b><span translate="no">{{ o.company.name }}</span></b></a>
+        <div class="small muted">{{ o.company.activity or '' }}{% if o.company.city %} — {{ o.company.city }}{% endif %}</div></td>
+      <td class="small">{{ o.owner }}</td>
+      <td class="small">{{ fmt(o.due_at) }}</td>
+      <td class="small"><span class="pill err">{{ o.duration }}</span></td>
+      <td class="small">{% if o.last_contact %}{{ fmt(o.last_contact) }}{% else %}—{% endif %}</td>
+      <td class="row" style="gap:6px"><a class="btn sm" href="/companies/{{ o.company.id }}">فتح الملف</a>
+        <form method="post" action="/sales-daily/remind" style="margin:0">
+          <input type="hidden" name="employee_id" value="{{ row.emp.id }}">
+          <input type="hidden" name="company_id" value="{{ o.company.id }}">
+          <button class="btn sm" title="إشعار داخلي للموظف">تذكير الموظف</button></form></td>
+    </tr>{% endfor %}
+  </table></div>
+  {% endif %}
+
+  {% else %}<p class="small muted">لا نشاط لهذا الموظف في هذا اليوم.</p>{% endif %}
+</div>
+{% else %}
+<div class="card muted">لا يوجد موظفون في نطاق هذا التقرير.</div>
+{% endfor %}
+
+<style>.cards3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+@media(max-width:640px){.cards3{grid-template-columns:1fr}}
+.card.stat{text-align:center;padding:14px}.card.stat .n{font-size:30px;font-weight:800}.card.stat .n.warn{color:var(--err)}.card.stat .l{color:var(--muted,#777)}
+.sd-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:640px){.sd-grid{grid-template-columns:1fr}}
+.sd-h{font-size:14px;margin:4px 0 6px;color:var(--muted,#555)}.sd-list{margin:0;padding-inline-start:18px}.sd-list li{margin:5px 0}</style>
+{% endblock %}

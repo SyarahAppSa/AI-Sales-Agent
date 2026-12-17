@@ -1,0 +1,58 @@
+{% extends "base.html" %}{% block title %}إرسال عرض سعر #{{ doc.number }} — سيارة اب{% endblock %}{% block content %}
+<div class="top"><div><h1>إرسال عرض السعر <span dir="ltr">#{{ doc.number }}</span> بالبريد</h1>
+  <p class="sub" style="margin:0">{{ doc.party.name_ar or doc.party.name_en or '—' }}</p></div>
+<div class="row"><a class="btn" href="/quotes/{{ doc.id }}">رجوع للعرض</a>
+  <a class="btn" href="/quotes/{{ doc.id }}/pdf" target="_blank">معاينة ملف العرض PDF</a></div></div>
+
+{% if not configured %}
+<div class="card" style="border-color:var(--err)"><b>بريد العملاء غير مربوط بعد.</b>
+  اربطه من صفحة «بريد العملاء» قبل الإرسال.</div>
+{% endif %}
+
+{% if preview %}
+<div class="card" style="border-color:var(--ok)"><h2>معاينة قبل الإرسال</h2>
+<table class="kv">
+  <tr><td class="muted">من</td><td>{{ from_name }} &lt;<span dir="ltr">{{ from_addr }}</span>&gt;</td></tr>
+  <tr><td class="muted">إلى</td><td dir="ltr">{{ to }}</td></tr>
+  {% if cc %}<tr><td class="muted">نسخة</td><td dir="ltr">{{ cc }}</td></tr>{% endif %}
+  <tr><td class="muted">الموضوع</td><td>{{ subject }}</td></tr>
+</table>
+<div class="prev-body">{{ body|e|replace('\n','<br>')|safe }}</div>
+<p class="small muted" style="margin-top:10px"><b>المرفقات:</b> عرض-سعر-{{ doc.number }}.pdf{% for it in kit_items %}، {{ it.file_name or it.title }}{% endfor %}</p>
+<p class="small muted">الردود تعود تلقائيًا إلى المنصة وتُربط بهذا العرض وبك، وتظهر في «تقرير فريق المبيعات اليومي».</p>
+<form method="post" action="/quotes/{{ doc.id }}/send" style="margin-top:10px">
+  <input type="hidden" name="to" value="{{ to }}"><input type="hidden" name="cc" value="{{ cc }}">
+  <input type="hidden" name="subject" value="{{ subject }}"><input type="hidden" name="body" value="{{ body }}">
+  {% for it in kit_items %}<input type="hidden" name="kit" value="{{ it.id }}">{% endfor %}
+  <input type="hidden" name="confirm" value="1">
+  <div class="row"><button class="btn p" {{ 'disabled' if not configured }}>تأكيد الإرسال الآن</button>
+    <a class="btn" href="/quotes/{{ doc.id }}/send">تعديل</a></div>
+</form></div>
+
+{% else %}
+<div class="card"><h2>إعداد الرسالة</h2>
+<form method="post" action="/quotes/{{ doc.id }}/send">
+  <div class="field"><label>المرسِل</label>
+    <input value="{{ from_name }} — {{ from_addr }}" disabled class="ltr">
+    <p class="small muted" style="margin:4px 0 0">يظهر اسمك على بريد المنصة الموثّق، وترجع الردود إلى المنصة وتُربط بك وبالعرض تلقائيًا.</p></div>
+  <div class="field"><label>بريد العميل</label><input name="to" value="{{ to }}" type="text" class="ltr" required placeholder="customer@example.com"></div>
+  <div class="field"><label>نسخة (اختياري)</label><input name="cc" value="{{ cc }}" type="text" class="ltr" placeholder="cc@example.com"></div>
+  <div class="field"><label>الموضوع</label><input name="subject" value="{{ subject }}" required></div>
+  <div class="field"><label>نص الرسالة</label><textarea name="body" rows="8" required>{{ body }}</textarea></div>
+
+  <div class="field"><label>المرفقات</label>
+    <p class="small muted" style="margin:0 0 6px">يُرفق عرض السعر PDF تلقائيًا. اختر ملفات إضافية من «ملفات طلبات العملاء»:</p>
+    {% if kit %}{% for it in kit %}
+    <label class="chk"><input type="checkbox" name="kit" value="{{ it.id }}" {{ 'checked' if it.id in sel_kit }}> {{ it.title }}{% if it.file_name %} <span class="small muted">({{ it.file_name }})</span>{% endif %}</label>
+    {% endfor %}{% else %}<p class="small muted">لا توجد ملفات منشورة.</p>{% endif %}
+  </div>
+  <p class="small muted">الحد الأقصى لمجموع المرفقات {{ max_mb }} ميجابايت.</p>
+  <div class="row" style="margin-top:8px"><button class="btn p">معاينة ثم إرسال</button>
+    <a class="btn" href="/quotes/{{ doc.id }}">إلغاء</a></div>
+</form></div>
+{% endif %}
+
+<style>.kv{border-collapse:collapse}.kv td{padding:4px 10px;vertical-align:top}.kv td.muted{white-space:nowrap}
+.prev-body{border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;line-height:1.8;background:var(--card-2,#fafbfc)}
+.chk{display:block;padding:5px 0}.chk input{margin-inline-end:6px}</style>
+{% endblock %}

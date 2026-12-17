@@ -30,7 +30,7 @@
   ('sales', 'chart', 'المبيعات والمتابعة', None, [('/customer-mail', 'بريد العملاء'), ('/kit', 'ملفات طلبات العملاء'), ('/followups', 'متابعات اليوم'), ('/offers-report', 'الشركات التي أُرسلت إليها عروض'),
       ('/leads', 'طلبات العروض الواردة')] + ([('/offers', 'العروض والمرفقات'), ('/sandbox', 'صندوق التجربة')] if outreach_on else []), 'sec_sales'),
   ('docs', 'file', 'العقود وعروض الأسعار', None, ([('/contracts', 'العقود')] if can_contract_view else []) + ([('/quotes', 'عروض الأسعار')] if can_quote_view else []), 'sec_docs'),
-  ('rep', 'file', 'التقارير', None, ([('/team-activity', 'تقرير الفريق وجودة البيانات')] if can_team_report else []) + [('/daily-report', 'التقرير اليومي'), ('/weekly-report', 'التقرير الأسبوعي للشرائح')], 'sec_reports'),
+  ('rep', 'file', 'التقارير', None, [('/sales-daily', 'تقرير فريق المبيعات اليومي')] + ([('/team-activity', 'تقرير الفريق وجودة البيانات')] if can_team_report else []) + [('/daily-report', 'التقرير اليومي'), ('/weekly-report', 'التقرير الأسبوعي للشرائح')], 'sec_reports'),
   ('admin', 'settings', 'الإدارة والإعدادات', None, [('/staff', 'الموظفون والصلاحيات'), ('/team', 'قواعد التوزيع'),
       ('/mail', 'ربط بريد الشركة'), ('/notifications', 'التنبيهات'), ('/runs', 'سجل التشغيل'), ('/settings', 'الإعدادات العامة')], 'sec_admin'),
 ] %}{% else %}{% set groups = [

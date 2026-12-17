@@ -998,8 +998,9 @@ class CustomerMail(Base):
     in_reply_to: Mapped[Optional[str]] = mapped_column(String(300))
     references: Mapped[str] = mapped_column(Text, default="")
     imap_uid: Mapped[Optional[str]] = mapped_column(String(60), index=True)
-    status: Mapped[str] = mapped_column(String(20), default="sent")  # sent / failed / received / bounced
+    status: Mapped[str] = mapped_column(String(20), default="sent")  # sent / failed / received / bounced / auto
     detail: Mapped[str] = mapped_column(String(500), default="")
+    doc_id: Mapped[Optional[int]] = mapped_column(ForeignKey("docs.id"), index=True)  # عرض سعر أُرسل/رُدّ عليه
     sent_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"))
     read: Mapped[bool] = mapped_column(Boolean, default=False)
     at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

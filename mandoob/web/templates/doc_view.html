@@ -8,6 +8,7 @@
   <a class="btn" href="/{{ 'contracts' if kind == 'contract' else 'quotes' }}">رجوع</a>
   {% if can('print') %}<a class="btn" href="/docs/{{ doc.id }}/print" target="_blank">طباعة / حفظ PDF</a>{% endif %}
   {% if is_draft and can('issue') %}<form method="post" action="/docs/{{ doc.id }}/issue" onsubmit="return confirm('بعد الإصدار يُعطى رقمًا رسميًا وتُحفظ النسخة كما هي ولا تُعدَّل. متابعة؟')" style="margin:0"><button class="btn p">إصدار رسمي</button></form>{% endif %}
+  {% if kind == 'quote' and doc.status == 'issued' and can('send') %}<a class="btn p" href="/quotes/{{ doc.id }}/send">إرسال بالبريد</a>{% endif %}
   {% if kind == 'quote' and doc.status == 'issued' and can('view') %}<a class="btn" href="/contracts/new?from_quote={{ doc.id }}{% if doc.company_id %}&company={{ doc.company_id }}{% endif %}">إنشاء عقد من هذا العرض</a>{% endif %}
 </div></div>
 
@@ -109,7 +110,7 @@
 
 <div class="card"><h2>السجل</h2>
 <div class="tablewrap"><table><tr><th>العملية</th><th>الموظف</th><th>التفاصيل</th><th>الوقت</th></tr>
-{% set ACT = {'create':'إنشاء','edit_item':'تعديل بند','add_item':'إضافة بند','delete_item':'حذف بند','issue':'إصدار','print':'طباعة'} %}
+{% set ACT = {'create':'إنشاء','edit_item':'تعديل بند','add_item':'إضافة بند','delete_item':'حذف بند','issue':'إصدار','print':'طباعة','send':'إرسال بالبريد'} %}
 {% for l in logs %}<tr><td>{{ ACT.get(l.action, l.action) }}</td><td>{{ l.user_name }}</td><td class="small muted">{{ l.detail }}</td><td>{{ fmt(l.at) }}</td></tr>{% endfor %}
 </table></div></div>
 

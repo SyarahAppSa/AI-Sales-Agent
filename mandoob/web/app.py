@@ -1816,6 +1816,115 @@ def doc_print(did: int, request: Request, user: User = Depends(doc_user), s=Depe
     return HTMLResponse(html)
 
 
+# ---------------------------------------------------------------- إرسال عرض السعر بالبريد
+
+def _quote_pdf(s, d) -> tuple[str, bytes]:
+    """يبني ملف PDF لعرض السعر من النسخة المجمّدة (إن صدر) أو من البيانات الحيّة."""
+    from ..quote_pdf import quote_pdf_bytes
+    snap = d.snapshot or {}
+    if d.status == "issued" and snap.get("items") is not None:
+        party, items, totals = snap.get("party") or d.party, snap.get("items") or [], snap.get("totals")
+        issued_at, number = snap.get("issued_at"), snap.get("number") or d.number
+    else:
+        party, items, totals, issued_at, number = d.party, [i.data for i in d.items], None, None, d.number
+    data = quote_pdf_bytes(number=number, party=party or {}, items=items, totals=totals,
+                           issued_at=issued_at, lang=d.lang or "ar")
+    return (f"عرض-سعر-{number or d.id}.pdf", data)
+
+
+@app.get("/quotes/{did}/pdf")
+def quote_pdf(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from fastapi import Response
+    from urllib.parse import quote
+    d = _doc_or_404(s, "quote", did)
+    _need(user, "quote", "print")
+    name, data = _quote_pdf(s, d)
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}", "Cache-Control": "no-store"})
+
+
+def _quote_send_ctx(s, d, user):
+    """بيانات شاشة الإرسال: بريد العميل المعبّأ، ملفات «طلبات العملاء» المنشورة، اسم المرسِل الوظيفي."""
+    from .. import customer_mail as CM
+    from ..models import Contact, KitItem
+    cfg = CM.get_cfg(s)
+    to = ""
+    if (d.party or {}).get("email"):
+        to = d.party["email"]
+    elif d.company_id:
+        to = s.scalar(select(Contact.value).where(Contact.company_id == d.company_id, Contact.kind == "email")
+                      .order_by(Contact.preferred.desc())) or ""
+    kit = list(s.scalars(select(KitItem).where(KitItem.kind == "file", KitItem.published.is_(True),
+                                               KitItem.file_data.isnot(None)).order_by(KitItem.position, KitItem.id)))
+    return {"cfg": cfg, "configured": CM.configured(cfg), "to": to, "kit": kit,
+            "from_name": user.name, "from_addr": cfg.get("address") or ""}
+
+
+@app.get("/quotes/{did}/send", response_class=HTMLResponse)
+def quote_send_form(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from ..docs import FIRST_PARTY
+    d = _doc_or_404(s, "quote", did)
+    _need(user, "quote", "send")
+    if d.status != "issued":
+        flash(request, "أصدر عرض السعر أولًا قبل إرساله بالبريد", "err")
+        return back(f"/quotes/{d.id}")
+    ctx = _quote_send_ctx(s, d, user)
+    cust = (d.party or {}).get("name_ar") or (d.party or {}).get("name_en") or "العميل"
+    subject = f"عرض سعر من {FIRST_PARTY['name_ar']} — رقم {d.number}"
+    body = (f"عزيزنا {cust}،\n\nيسعدنا في {FIRST_PARTY['name_ar']} أن نرفق لكم عرض السعر رقم {d.number}.\n"
+            "نبقى في خدمتكم لأي استفسار، ويسرّنا تلقّي ملاحظاتكم.\n\n"
+            f"مع التحية،\n{user.name}")
+    return render(request, "quote_send.html", user, s, doc=d, preview=False,
+                  to=ctx["to"], cc="", subject=subject, body=body, sel_kit=[],
+                  configured=ctx["configured"], cfg=ctx["cfg"], kit=ctx["kit"],
+                  from_name=ctx["from_name"], from_addr=ctx["from_addr"], max_mb=20)
+
+
+@app.post("/quotes/{did}/send", response_class=HTMLResponse)
+async def quote_send(did: int, request: Request, user: User = Depends(doc_user), s=Depends(get_db, scope="function")):
+    from .. import customer_mail as CM
+    from ..models import KitItem
+    d = _doc_or_404(s, "quote", did)
+    _need(user, "quote", "send")
+    if d.status != "issued":
+        flash(request, "أصدر عرض السعر أولًا قبل إرساله بالبريد", "err")
+        return back(f"/quotes/{d.id}")
+    form = await request.form()
+    to, cc = (form.get("to") or "").strip(), (form.get("cc") or "").strip()
+    subject, body = (form.get("subject") or "").strip(), (form.get("body") or "")
+    sel_kit = [int(x) for x in form.getlist("kit") if str(x).isdigit()]
+    ctx = _quote_send_ctx(s, d, user)
+    kit_items = [it for it in ctx["kit"] if it.id in sel_kit]
+    # معاينة قبل الإرسال
+    if form.get("confirm") != "1":
+        return render(request, "quote_send.html", user, s, doc=d, preview=True,
+                      to=to, cc=cc, subject=subject, body=body, sel_kit=sel_kit,
+                      configured=ctx["configured"], cfg=ctx["cfg"], kit=ctx["kit"],
+                      from_name=ctx["from_name"], from_addr=ctx["from_addr"], max_mb=20,
+                      kit_items=kit_items)
+    # الإرسال الفعلي
+    if not ctx["configured"]:
+        flash(request, "بريد العملاء غير مربوط بعد — اربطه من «بريد العملاء»", "err")
+        return back(f"/quotes/{d.id}/send")
+    pdf_name, pdf_data = _quote_pdf(s, d)
+    blobs: list[tuple[str, bytes, str]] = [(pdf_name, pdf_data, "application/pdf")]
+    for it in kit_items:
+        if it.file_data:
+            blobs.append((it.file_name or f"{it.title}.pdf", it.file_data, it.mime_type or "application/octet-stream"))
+    try:
+        row = CM.send(s, user, to, cc, subject, body, blobs, company_id=d.company_id or None,
+                      doc_id=d.id, from_name=user.name)
+    except ValueError as e:
+        flash(request, str(e), "err")
+        return back(f"/quotes/{d.id}/send")
+    if row.status == "sent":
+        _doc_log(s, d, user, "send", f"إلى {row.to_addr} ({len(blobs)} مرفق)")
+        flash(request, f"أُرسل عرض السعر رقم {d.number} إلى {row.to_addr}")
+        return back(f"/customer-mail?m={row.id}")
+    flash(request, row.detail or "تعذّر الإرسال", "err")
+    return back(f"/quotes/{d.id}/send")
+
+
 # ---------------------------------------------------------------- العملاء المحتملون
 
 def _prospect_args(day: str):
@@ -3745,6 +3854,8 @@ async def companies_bulk_assign(request: Request, user: User = Depends(require_m
         moved += 1 if prev else 0
         for t in s.scalars(select(Task).where(Task.company_id == c.id, Task.status == "open")):
             t.owner_id = u.id
+        if c.next_followup_at is not None:  # المتابعة المعلّقة تنتقل مع المسؤول الجديد
+            c.next_followup_owner_id = u.id
         log_activity(s, c.id, "assigned", f"أُسندت المنشأة إلى {u.name}",
                      f"بواسطة {user.name}" + (f" (نُقلت من {prev})" if prev else ""), user_id=user.id)
         done += 1
@@ -3979,6 +4090,33 @@ async def team_activity_email(request: Request, user: User = Depends(require_man
 @app.get("/followups", response_class=HTMLResponse)
 def followups(request: Request, user: User = Depends(current_user), s=Depends(get_db, scope="function")):
     return render(request, "followups.html", user, s, items=needs_followup_today(s, user))
+
+
+@app.get("/sales-daily", response_class=HTMLResponse)
+def sales_daily_page(request: Request, day: str = "", owner: str = "", user: User = Depends(require_manager),
+                     s=Depends(get_db, scope="function")):
+    """تقرير فريق المبيعات اليومي: عروض/ردود/متابعات متأخرة لكل موظف، مع منتقي اليوم ومرشّح الموظف."""
+    from ..reports import sales_daily, sales_team_members
+    d = _prospect_args(day)
+    oid = int(owner) if owner and owner.isdigit() else None
+    rep = sales_daily(s, user, d, oid)
+    roster = sales_team_members(s, user)
+    return render(request, "sales_daily.html", user, s, rep=rep, day=d, today=riyadh_today(),
+                  owner=oid, roster=roster)
+
+
+@app.post("/sales-daily/remind")
+def sales_daily_remind(request: Request, employee_id: int = Form(...), company_id: int = Form(0),
+                       user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
+    """تذكير داخلي للموظف بمتابعة متأخرة — يفتح ملف العميل عند النقر على الإشعار."""
+    from ..models import Notification
+    emp = s.get(User, employee_id) or _404()
+    co = s.get(Company, company_id) if company_id else None
+    s.add(Notification(user_id=emp.id, company_id=company_id or None,
+                       title=f"تذكير من {user.name}: متابعة متأخرة" + (f" — {co.name}" if co else ""),
+                       body="لديك متابعة متأخرة. افتح ملف العميل وسجّل النتيجة أو أعد جدولة المتابعة."))
+    flash(request, f"أُرسل تذكير إلى {emp.name}")
+    return back(request.headers.get("referer") or "/sales-daily")
 
 
 @app.post("/tasks/{tid}/done")
@@ -4778,6 +4916,8 @@ async def staff_assign(uid: int, request: Request, user: User = Depends(require_
         c.owner_id = u.id
         for t in s.scalars(select(Task).where(Task.company_id == c.id, Task.status == "open")):
             t.owner_id = u.id
+        if c.next_followup_at is not None:  # المتابعة المعلّقة تنتقل مع المسؤول الجديد
+            c.next_followup_owner_id = u.id
         log_activity(s, c.id, "assigned", f"أُسندت الشركة إلى {u.name}", f"بواسطة {user.name}" + (f" (كانت لدى {prev})" if prev else ""),
                      user_id=user.id)
         names.append(c.name)
@@ -4803,9 +4943,14 @@ def staff_deactivate(uid: int, request: Request, transfer_to: Optional[int] = Fo
     if target is not None and target.active:
         for c in s.scalars(select(Company).where(Company.owner_id == uid)):
             c.owner_id = target.id
+            if c.next_followup_owner_id == uid or (c.next_followup_at is not None and not c.next_followup_owner_id):
+                c.next_followup_owner_id = target.id  # المتابعة المعلّقة تنتقل مع العميل
             log_activity(s, c.id, "assigned", f"نُقلت الشركة من {u.name} إلى {target.name}",
                          "إيقاف حساب الموظف — سجل العروض والمحادثات محفوظ", user_id=user.id)
             moved += 1
+        # متابعات معلّقة لعملاء لم يَعُد يملكهم الموظف لكنها مسجّلة باسمه
+        for c in s.scalars(select(Company).where(Company.next_followup_owner_id == uid)):
+            c.next_followup_owner_id = target.id
         for t in s.scalars(select(Task).where(Task.owner_id == uid, Task.status == "open")):
             t.owner_id = target.id
     audit(s, user, "deactivate", u, transferred_to=target.name if target else None, customers_moved=moved)

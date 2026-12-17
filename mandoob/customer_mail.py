@@ -166,7 +166,8 @@ def company_for(s, addrs: list[str]) -> int | None:
 
 
 def send(s, user: User, to: str, cc: str, subject: str, body: str, files: list[tuple[str, bytes, str]],
-         company_id: int | None = None, reply_to_id: int | None = None, smtp_factory=None) -> CustomerMail:
+         company_id: int | None = None, reply_to_id: int | None = None, doc_id: int | None = None,
+         from_name: str | None = None, smtp_factory=None) -> CustomerMail:
     from .secretbox import unseal
     cfg = get_cfg(s)
     if not configured(cfg):
@@ -184,8 +185,11 @@ def send(s, user: User, to: str, cc: str, subject: str, body: str, files: list[t
     parent = s.get(CustomerMail, reply_to_id) if reply_to_id else None
     domain = cfg["address"].split("@", 1)[1]
     mid = f"<{uuid.uuid4().hex}@{domain}>"
+    disp = (from_name or "").strip() or cfg.get("name") or "سيارة آب"
     m = EmailMessage()
-    m["From"] = email.utils.formataddr((cfg.get("name") or "سيارة آب", cfg["address"]))
+    m["From"] = email.utils.formataddr((disp, cfg["address"]))
+    # الردود تعود إلى صندوق المنصة نفسه ليجري ربطها تلقائيًا بالموظف والعرض
+    m["Reply-To"] = email.utils.formataddr((disp, cfg["address"]))
     m["To"] = ", ".join(tos)
     if ccs:
         m["Cc"] = ", ".join(ccs)
@@ -204,8 +208,9 @@ def send(s, user: User, to: str, cc: str, subject: str, body: str, files: list[t
         mt, st = (mime or mimetypes.guess_type(name)[0] or "application/octet-stream").split("/", 1)
         m.add_attachment(data, maintype=mt, subtype=st, filename=name)
     company_id = company_id or (parent.company_id if parent else None) or company_for(s, tos)
+    doc_id = doc_id or (parent.doc_id if parent else None)
     row = CustomerMail(direction="out", thread_key=(parent.thread_key if parent else mid), company_id=company_id,
-                       from_addr=cfg["address"], from_name=cfg.get("name") or "", to_addr=", ".join(tos), cc=", ".join(ccs),
+                       doc_id=doc_id, from_addr=cfg["address"], from_name=disp, to_addr=", ".join(tos), cc=", ".join(ccs),
                        subject=subject, body_text=body or "", message_id=mid, in_reply_to=parent.message_id if parent else None,
                        references=refs, sent_by=user.id, read=True, status="sent")
     password = unseal(cfg["password_enc"])
@@ -261,6 +266,16 @@ def _text_of(msg) -> str:
     return re.sub(r"\n{3,}", "\n\n", txt).strip()
 
 
+def is_auto_reply(msg) -> bool:
+    """يميّز الرد الآلي (خارج المكتب/رد تلقائي) عن رد العميل الفعلي. يعتمد كاشف الأساس نفسه (bounce/auto)
+    لعدم تكرار قوائم العلامات، مع ترويسات إضافية يرسلها بعض المزوّدين."""
+    from .mail.base import is_auto_reply as _base
+    headers = {k: msg.get(k) for k in ("Auto-Submitted", "X-Autoreply", "Precedence") if msg.get(k) is not None}
+    if _base(str(msg.get("Subject") or ""), headers):
+        return True
+    return bool((msg.get("X-Autorespond") or msg.get("X-Auto-Response-Suppress") or "").strip())
+
+
 def ingest(s, raw: bytes, uid: str, own: str) -> CustomerMail | None:
     """يحفظ رسالة واردة ويربطها بالمحادثة والشركة. يعيد None إن كانت محفوظة مسبقًا أو من الصندوق نفسه."""
     from .mail.base import classify_report
@@ -279,16 +294,21 @@ def ingest(s, raw: bytes, uid: str, own: str) -> CustomerMail | None:
     subject = str(msg.get("Subject") or "")[:300]
     text = _text_of(msg)
     kind, reason = classify_report(addr, subject, text)
+    auto = kind != "bounced" and is_auto_reply(msg)
+    if auto:
+        kind, reason = "auto", "رد تلقائي (خارج المكتب)"
     try:
         at = email.utils.parsedate_to_datetime(msg.get("Date")).astimezone(timezone.utc).replace(tzinfo=None)
     except Exception:  # noqa: BLE001
         at = now_utc()
+    status = {"bounced": "bounced", "auto": "auto"}.get(kind, "received")
     row = CustomerMail(direction="in", thread_key=parent.thread_key if parent else (mid or f"uid:{uid}"),
                        company_id=(parent.company_id if parent else None) or company_for(s, [addr]),
+                       doc_id=parent.doc_id if parent else None,
                        from_addr=addr, from_name=str(name or "")[:200], to_addr=str(msg.get("To") or "")[:500],
                        cc=str(msg.get("Cc") or "")[:500], subject=subject, body_text=text[:200000], message_id=mid,
                        in_reply_to=irt, references=refs[:5000], imap_uid=uid, at=at,
-                       status="bounced" if kind == "bounced" else "received", detail=(reason or "")[:500])
+                       status=status, detail=(reason or "")[:500])
     s.add(row)
     s.flush()
     for part in msg.iter_attachments():
@@ -297,13 +317,13 @@ def ingest(s, raw: bytes, uid: str, own: str) -> CustomerMail | None:
             continue
         s.add(CustomerMailFile(mail_id=row.id, name=(part.get_filename() or "مرفق")[:255],
                                mime=part.get_content_type(), size=len(data), data=data))
-    if row.company_id and kind != "bounced":
+    if row.company_id and status == "received":  # الرد الفعلي فقط (ليس آليًا ولا مرتدًّا)
         from .models import Activity
         s.add(Activity(company_id=row.company_id, kind="email_reply", title=f"رد بريد: {subject}"[:300],
                        details=text[:800], ref_type="customer_mail", ref_id=row.id))
     if parent and kind == "bounced":
         parent.status, parent.detail = "bounced", (reason or "ارتد البريد")[:500]
-    if kind != "bounced":
+    if status == "received":
         who = {parent.sent_by} if parent and parent.sent_by else set()
         who |= set(s.scalars(select(User.id).where(User.role == "admin", User.active.is_(True))))
         co = s.get(Company, row.company_id) if row.company_id else None

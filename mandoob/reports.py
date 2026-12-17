@@ -8,8 +8,8 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import and_, case, func, literal, or_, select, true
 from sqlalchemy.orm import Session
 
-from .models import (Activity, Call, Campaign, Category, Company, CostEntry, DiscoveryRun, InboundMessage,
-                     Meeting, Offer, OutboundMessage, Task, User)
+from .models import (Activity, Call, Campaign, Category, Company, CostEntry, CustomerMail, DiscoveryRun, Doc,
+                     InboundMessage, Meeting, Offer, OutboundMessage, Task, User)
 from .normalize import format_phone_display
 from .targeting import SECTORS
 from .timeutil import fmt, riyadh_day_bounds_utc, riyadh_today
@@ -179,6 +179,116 @@ def needs_followup_today(s: Session, user: User, day: date | None = None) -> lis
                     "last_reply": last, "owner": t.owner.name if t.owner else "غير مسند",
                     "offer": last_offer, "overdue": t.due_at < riyadh_day_bounds_utc(day)[0]})
     return out
+
+
+def sales_team_members(s: Session, user: User) -> list[User]:
+    """الموظفون الظاهرون في «تقرير فريق المبيعات»: فريق المدير إن كان له فريق محدّد، وإلا كل موظفي المبيعات النشطين.
+    المندوب يرى نفسه فقط."""
+    if user is not None and user.role == "rep":
+        return list(s.scalars(select(User).where(User.id == user.id)))
+    q = select(User).where(User.active.is_(True))
+    if user is not None and getattr(user, "team", None):
+        q = q.where(User.team == user.team, User.role.in_(("rep", "manager")))
+    else:
+        q = q.where(User.role == "rep")
+    return list(s.scalars(q.order_by(User.name)))
+
+
+def _overdue_duration(day: date, due_at: datetime) -> str:
+    from .timeutil import to_riyadh
+    due_day = to_riyadh(due_at).date()
+    n = (day - due_day).days
+    if n <= 0:
+        return "اليوم"
+    if n == 1:
+        return "متأخرة يومًا"
+    if n == 2:
+        return "متأخرة يومين"
+    return f"متأخرة {n} أيام" if n <= 10 else f"متأخرة {n} يومًا"
+
+
+def sales_daily(s: Session, user: User, day: date | None = None, owner_id: int | None = None) -> dict:
+    """تقرير مدير المبيعات اليومي: لكل موظف — عروض أُرسلت اليوم (عدّ العرض مرة واحدة ولو أُعيد إرساله)،
+    عملاء ردّوا اليوم (ولو على عرض قديم، العميل مرة واحدة، دون الردود الآلية/المرتدة)، ومتابعات متأخرة."""
+    day = day or riyadh_today()
+    start, end = riyadh_day_bounds_utc(day)
+    roster = sales_team_members(s, user)
+    if owner_id:
+        roster = [u for u in roster if u.id == owner_id]
+    emp_ids = [u.id for u in roster]
+    rows = {u.id: {"emp": u, "quotes": {}, "replies": {}, "overdue": []} for u in roster}
+    if not emp_ids:
+        return {"day": day, "rows": [], "totals": {"quotes": 0, "replies": 0, "overdue": 0}, "roster": roster}
+
+    # خريطة المحادثة ← (الموظف المرسِل، رقم العرض) من رسائل إرسال العروض الصادرة (أيّ وقت)
+    thread_owner: dict[str, tuple[int, int]] = {}
+    doc_num: dict[int, int | None] = {}
+    out_q = (select(CustomerMail.thread_key, CustomerMail.sent_by, CustomerMail.doc_id, CustomerMail.company_id,
+                    CustomerMail.at, Doc.number)
+             .join(Doc, Doc.id == CustomerMail.doc_id)
+             .where(CustomerMail.direction == "out", CustomerMail.doc_id.isnot(None),
+                    CustomerMail.sent_by.in_(emp_ids)).order_by(CustomerMail.at))
+    for tk, sent_by, did, cid, at, number in s.execute(out_q).all():
+        doc_num[did] = number
+        thread_owner[tk] = (sent_by, did)  # آخر مرسِل في المحادثة
+        if sent_by in rows and start <= at < end:  # عرض أُرسل اليوم — يُعدّ العرض مرة واحدة
+            q = rows[sent_by]["quotes"].setdefault(did, {"doc_id": did, "number": number, "company_id": cid, "count": 0, "last_at": at})
+            q["count"] += 1
+            q["last_at"] = max(q["last_at"], at)
+
+    # الردود الواردة اليوم (الفعلية فقط) المرتبطة بعرض — تُنسب لمرسِل العرض في المحادثة؛ العميل مرة واحدة
+    in_q = (select(CustomerMail).where(CustomerMail.direction == "in", CustomerMail.status == "received",
+                                       CustomerMail.at >= start, CustomerMail.at < end).order_by(CustomerMail.at))
+    for m in s.scalars(in_q):
+        owner_did = thread_owner.get(m.thread_key)
+        if not owner_did:
+            continue
+        emp, did = owner_did
+        if emp not in rows:
+            continue
+        key = m.company_id or f"addr:{m.from_addr}"
+        rep = rows[emp]["replies"].setdefault(key, {"name": "", "at": m.at, "number": doc_num.get(did), "company_id": m.company_id})
+        rep["at"] = max(rep["at"], m.at)
+        co = s.get(Company, m.company_id) if m.company_id else None
+        rep["name"] = (co.name if co else (m.from_name or m.from_addr))
+
+    # المتابعات المتأخرة (تاريخ استحقاق قبل بداية اليوم) لكل موظف — الأكثر تأخّرًا أولًا
+    ov_q = (select(Task).join(Company, Company.id == Task.company_id)
+            .where(Task.status == "open", Task.due_at < start, Task.owner_id.in_(emp_ids), visible(s),
+                   Company.do_not_contact.is_(False), Company.contact_status != "do_not_contact")
+            .order_by(Task.due_at))
+    for t in s.scalars(ov_q):
+        c = t.company
+        last_reply = s.scalar(select(InboundMessage.received_at).where(InboundMessage.company_id == c.id,
+                              InboundMessage.message_type == "reply").order_by(InboundMessage.received_at.desc()))
+        last_mail = s.scalar(select(func.max(CustomerMail.at)).where(CustomerMail.company_id == c.id))
+        last_contact = max([x for x in (last_reply, last_mail, c.last_action_at) if x], default=None)
+        rows[t.owner_id]["overdue"].append({
+            "task": t, "company": c, "due_at": t.due_at, "duration": _overdue_duration(day, t.due_at),
+            "last_contact": last_contact, "owner": t.owner.name if t.owner else "—"})
+
+    # اسم العميل لكل عرض في التفصيل (من الشركة أو من بيانات الطرف في العرض)
+    for r in rows.values():
+        for did, qd in r["quotes"].items():
+            co = s.get(Company, qd["company_id"]) if qd.get("company_id") else None
+            if co:
+                qd["company"] = co.name
+            else:
+                d = s.get(Doc, did)
+                party = (d.party or {}) if d else {}
+                qd["company"] = party.get("name_ar") or party.get("name_en") or "—"
+
+    out = []
+    for u in roster:
+        r = rows[u.id]
+        quotes = sorted(r["quotes"].values(), key=lambda x: x["last_at"], reverse=True)
+        replies = sorted(r["replies"].values(), key=lambda x: x["at"], reverse=True)
+        out.append({"emp": u, "quotes_sent": len(quotes), "quotes": quotes,
+                    "replies_count": len(replies), "replies": replies,
+                    "overdue_count": len(r["overdue"]), "overdue": r["overdue"]})
+    totals = {"quotes": sum(x["quotes_sent"] for x in out), "replies": sum(x["replies_count"] for x in out),
+              "overdue": sum(x["overdue_count"] for x in out)}
+    return {"day": day, "rows": out, "totals": totals, "roster": roster}
 
 
 def export_offers_xlsx(rep: OffersReport) -> bytes:

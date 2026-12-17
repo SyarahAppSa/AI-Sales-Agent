@@ -10,6 +10,9 @@ anthropic==2.10.0
 apscheduler==3.11.3
 openpyxl==3.1.5
 pypdf>=7.4,<8
+fpdf2==2.9.0
+arabic-reshaper==3.1.0
+python-bidi==0.6.12
 xlrd==2.0.1
 cryptography>=42
 tzdata

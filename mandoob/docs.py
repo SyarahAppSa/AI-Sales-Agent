@@ -175,7 +175,8 @@ STATUS = {"draft": "مسودة", "issued": "صادر"}
 
 # مفاتيح الصلاحيات — مستقلة لكل نوع، تبدأ مغلقة
 PERM_ACTIONS = [("view", "مشاهدة"), ("issue", "إصدار"), ("item_delete", "حذف البنود"),
-                ("item_add", "إضافة بنود"), ("item_edit", "تعديل البنود"), ("print", "طباعة / تنزيل PDF")]
+                ("item_add", "إضافة بنود"), ("item_edit", "تعديل البنود"), ("print", "طباعة / تنزيل PDF"),
+                ("send", "إرسال بالبريد")]
 
 
 def perm_key(kind: str, action: str) -> str:
