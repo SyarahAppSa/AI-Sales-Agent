@@ -1,0 +1,192 @@
+{% extends "base.html" %}{% block title %}سجل المبيعات{% endblock %}{% block content %}
+<div class="top"><div><h1>سجل المبيعات</h1>
+<p class="sub">تقرير واحد يجمع متابعات العملاء وسجل المركبات والملخص — بنفس أوراق ملف Excel. التنزيل يعطيك المصنّف كاملًا (الملخص، سجل المركبات، متابعة العملاء، القوائم).</p></div>
+<div class="row" style="flex:0 0 auto"><a class="btn p" href="{{ base_url }}.xlsx?q={{ filters.q|urlencode }}&owner={{ filters.owner }}&result={{ filters.result }}&start={{ filters.start }}&end={{ filters.end }}&period={{ filters.period }}">تنزيل Excel</a></div></div>
+
+{# ---------------- فترات سريعة (تؤثّر على المتابعات والمركبات والملخص) ---------------- #}
+<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
+  <span class="small muted" style="align-self:center">فترة التقرير:</span>
+  <a class="btn sm {{ 'p' if filters.period == 'today' }}" href="{{ base_url }}?view={{ view }}&period=today">يومي</a>
+  <a class="btn sm {{ 'p' if filters.period == 'week' }}" href="{{ base_url }}?view={{ view }}&period=week">أسبوعي</a>
+  <a class="btn sm {{ 'p' if filters.period == 'month' }}" href="{{ base_url }}?view={{ view }}&period=month">شهري</a>
+  <a class="btn sm {{ 'p' if not filters.period and not filters.start and not filters.end }}" href="{{ base_url }}?view={{ view }}">الكل</a>
+</div>
+
+{# ---------------- التبويبات ---------------- #}
+<div class="tabs" style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap">
+  <a class="btn sm {{ 'p' if view == 'log' }}" href="{{ base_url }}?view=log&period={{ filters.period }}">المتابعات</a>
+  <a class="btn sm {{ 'p' if view == 'today' }}" href="{{ base_url }}?view=today">متابعات اليوم <span class="pill info">{{ today_list|length }}</span></a>
+  <a class="btn sm {{ 'p' if view == 'overdue' }}" href="{{ base_url }}?view=overdue">المتأخرة <span class="pill {{ 'err' if overdue_list else '' }}">{{ overdue_list|length }}</span></a>
+  <a class="btn sm {{ 'p' if view == 'vehicles' }}" href="{{ base_url }}?view=vehicles&period={{ filters.period }}">سجل المركبات</a>
+  <a class="btn sm {{ 'p' if view == 'summary' }}" href="{{ base_url }}?view=summary&period={{ filters.period }}">الملخص</a>
+</div>
+
+{# ================= المتابعات ================= #}
+{% if view == 'log' %}
+<details class="card" {{ 'open' if not entries }}>
+  <summary style="cursor:pointer;font-weight:700">+ إضافة متابعة</summary>
+  <form method="post" action="{{ base_url }}/add" style="margin-top:10px" autocomplete="off">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="company_id" id="fl_company_id">
+    <div class="row">
+      <div><label>اسم موظف المبيعات</label><input value="{{ user.name }}" disabled><span class="small muted">يُسجّل باسمك تلقائيًا</span></div>
+      <div style="position:relative"><label>اسم الشركة / رقمها</label>
+        <input name="company_name" id="fl_company_name" required placeholder="اكتب الاسم أو الرقم لإظهار العملاء المطابقين">
+        <div id="fl_matches" class="fl-matches" style="display:none"></div></div>
+    </div>
+    <div class="row">
+      <div><label>اسم الشخص الذي تم التواصل معه</label><input name="contact_person" id="fl_contact_person"></div>
+      <div><label>المسمى الوظيفي</label><input name="title"></div></div>
+    <div class="row">
+      <div><label>رقم التواصل</label><input name="phone" id="fl_phone" class="ltr"></div>
+      <div><label>البريد الإلكتروني</label><input name="email" id="fl_email" class="ltr"></div></div>
+    <div class="row">
+      <div><label>تاريخ التواصل</label><input type="date" name="contact_date"></div>
+      <div><label>نتيجة التواصل</label><select name="result" required>{% for k in RESULTS %}<option value="{{ k }}" {{ 'selected' if k == 'contacted' }}>{{ STATUSES[k] }}</option>{% endfor %}</select></div>
+      <div><label>موعد المتابعة القادمة (الرياض)</label><input type="datetime-local" name="next_at"></div></div>
+    <div class="row">
+      <div><label>حجم الصفقة المتوقع</label><input name="deal_size" class="ltr" inputmode="decimal" placeholder="مثل 50000"></div>
+      <div style="flex:2"><label>الملاحظات</label><input name="notes" placeholder="مثل: طلب عرض سعر لأسطول 20 مركبة"></div></div>
+    <button class="btn p">حفظ المتابعة</button>
+  </form>
+</details>
+
+<form class="card" method="get" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+  <input type="hidden" name="view" value="log"><input type="hidden" name="period" value="{{ filters.period }}">
+  <div><label>بحث باسم العميل/الشخص</label><input name="q" value="{{ filters.q }}" placeholder="اسم الشركة أو الشخص"></div>
+  {% if not portal %}<div><label>الموظف</label><select name="owner"><option value="">الكل</option>{% for u in roster %}<option value="{{ u.id }}" {{ 'selected' if filters.owner == u.id|string }}>{{ u.name }}</option>{% endfor %}</select></div>{% endif %}
+  <div><label>النتيجة</label><select name="result"><option value="">الكل</option>{% for k in RESULTS %}<option value="{{ k }}" {{ 'selected' if filters.result == k }}>{{ STATUSES[k] }}</option>{% endfor %}</select></div>
+  <div><label>من</label><input type="date" name="start" value="{{ filters.start }}"></div>
+  <div><label>إلى</label><input type="date" name="end" value="{{ filters.end }}"></div>
+  <button class="btn">تطبيق</button>
+</form>
+
+<div class="card tablewrap"><div class="small muted" style="margin-bottom:6px">{{ total }} متابعة</div><table>
+  <tr><th>التاريخ</th><th>الموظف</th><th>الشركة</th><th>الشخص / المسمى</th><th>الجوال</th><th>البريد</th><th>النتيجة</th><th>حجم الصفقة</th><th>المتابعة القادمة</th><th>ملاحظات</th></tr>
+  {% for e in entries %}<tr>
+    <td class="small">{{ fmt(e.created_at, False) }}</td>
+    <td class="small">{{ e.sales_name }}</td>
+    <td>{% if e.company_id %}<a href="{{ '/portal/companies/' if portal else '/companies/' }}{{ e.company_id }}"><b translate="no">{{ e.company_name }}</b></a>{% else %}<b translate="no">{{ e.company_name }}</b>{% endif %}</td>
+    <td class="small" translate="no">{{ e.contact_person or '—' }}{% if e.title %}<div class="muted">{{ e.title }}</div>{% endif %}</td>
+    <td class="small ltr">{{ e.phone or '—' }}</td>
+    <td class="small ltr">{{ e.email or '—' }}</td>
+    <td class="small"><span class="pill {{ {'offer_sent':'ok','contacted':'ok','subscribed':'ok','no_answer':'warn','call_later':'info','do_not_contact':'err','not_interested':''}.get(e.result,'') }}">{{ STATUSES.get(e.result, e.result) }}</span></td>
+    <td class="small ltr">{{ '{:,.0f}'.format(e.deal_size) if e.deal_size else '—' }}</td>
+    <td class="small">{{ fmt(e.next_followup_at) if e.next_followup_at else '—' }}</td>
+    <td class="small" style="max-width:240px" translate="no">{{ e.notes[:120] if e.notes else '—' }}</td>
+  </tr>{% else %}<tr><td colspan="10" class="muted">لا توجد متابعات مسجّلة. اضغط «+ إضافة متابعة» لتسجيل أول متابعة.</td></tr>{% endfor %}
+</table></div>
+
+{# ================= متابعات اليوم / المتأخرة ================= #}
+{% elif view == 'today' or view == 'overdue' %}
+  {% set rows = today_list if view == 'today' else overdue_list %}
+  <div class="card tablewrap"><table>
+    <tr><th>الشركة</th><th>الموظف</th><th>النتيجة الأخيرة</th><th>موعد المتابعة</th><th>الشخص</th><th>الجوال</th><th>ملاحظات</th></tr>
+    {% for e in rows %}<tr>
+      <td>{% if e.company_id %}<a href="{{ '/portal/companies/' if portal else '/companies/' }}{{ e.company_id }}"><b translate="no">{{ e.company_name }}</b></a>{% else %}<b translate="no">{{ e.company_name }}</b>{% endif %}</td>
+      <td class="small">{{ e.sales_name }}</td>
+      <td class="small"><span class="pill">{{ STATUSES.get(e.result, e.result) }}</span></td>
+      <td class="small">{{ fmt(e.next_followup_at) }}{% if view == 'overdue' %} <span class="pill err">متأخرة</span>{% endif %}</td>
+      <td class="small" translate="no">{{ e.contact_person or '—' }}{% if e.title %}<div class="muted">{{ e.title }}</div>{% endif %}</td>
+      <td class="small ltr">{{ e.phone or '—' }}</td>
+      <td class="small" style="max-width:260px" translate="no">{{ e.notes[:140] if e.notes else '—' }}</td>
+    </tr>{% else %}<tr><td colspan="7" class="muted">لا توجد متابعات {{ 'مستحقة اليوم' if view == 'today' else 'متأخرة' }}.</td></tr>{% endfor %}
+  </table></div>
+
+{# ================= سجل المركبات ================= #}
+{% elif view == 'vehicles' %}
+<details class="card" {{ 'open' if not records }}>
+  <summary style="cursor:pointer;font-weight:700">+ تسجيل تفعيل / إضافة مركبات</summary>
+  <form method="post" action="{{ vehicles_post }}" style="margin-top:10px" autocomplete="off">
+    <input type="hidden" name="company_id" id="v_company_id">
+    <div class="row">
+      <div style="position:relative"><label>اسم الشركة</label>
+        <input name="company_name" id="v_company_name" required placeholder="اكتب الاسم أو الرقم لإظهار العملاء المطابقين">
+        <div id="v_matches" class="fl-matches" style="display:none"></div></div>
+      <div><label>عدد المركبات</label><input name="vehicle_count" class="ltr" inputmode="numeric" value="1"></div></div>
+    <div class="row">
+      <div><label>نوع المركبات</label><select name="vehicle_type">{% for t in VEHICLE_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div><label>نوع العملية</label><select name="operation_type">{% for t in OPERATION_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></div>
+      <div><label>نوع الاشتراك</label><select name="subscription_type">{% for t in SUBSCRIPTION_TYPES %}<option value="{{ t }}">{{ t }}</option>{% endfor %}</select></div></div>
+    <div class="row">
+      <div><label>تاريخ التفعيل</label><input type="date" name="activation_date"></div>
+      <div style="flex:2"><label>ملاحظات</label><input name="notes"></div></div>
+    <button class="btn p">حفظ في سجل المركبات</button>
+  </form>
+</details>
+
+<div class="card tablewrap"><table>
+  <tr><th>م</th><th>تاريخ التفعيل</th><th>الشركة</th><th>عدد المركبات</th><th>نوع المركبات</th><th>نوع العملية</th><th>نوع الاشتراك</th><th>الموظف</th><th>ملاحظات</th></tr>
+  {% for r in records %}<tr>
+    <td class="small">{{ loop.index }}</td>
+    <td class="small">{{ fmt_date(r.activation_date) if r.activation_date else '—' }}</td>
+    <td>{% if r.company_id %}<a href="{{ '/portal/companies/' if portal else '/companies/' }}{{ r.company_id }}"><b translate="no">{{ r.company_name }}</b></a>{% else %}<b translate="no">{{ r.company_name }}</b>{% endif %}</td>
+    <td class="ltr">{{ r.vehicle_count }}</td>
+    <td class="small">{{ r.vehicle_type or '—' }}</td>
+    <td class="small">{{ r.operation_type or '—' }}</td>
+    <td class="small">{{ r.subscription_type or '—' }}</td>
+    <td class="small">{{ r.sales_name }}</td>
+    <td class="small" style="max-width:220px" translate="no">{{ r.notes[:120] if r.notes else '—' }}</td>
+  </tr>{% else %}<tr><td colspan="9" class="muted">لا توجد سجلات مركبات في هذه الفترة.</td></tr>{% endfor %}
+</table></div>
+
+{# ================= الملخص ================= #}
+{% elif view == 'summary' %}
+<div class="small muted" style="margin-bottom:8px">الفترة: {{ filters.v_start }} ← {{ filters.v_end }}</div>
+<div class="cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:12px">
+  <div class="card"><div class="small muted">عدد العمليات</div><div style="font-size:28px;font-weight:800">{{ summary.ops }}</div></div>
+  <div class="card"><div class="small muted">عدد المركبات المفعّلة</div><div style="font-size:28px;font-weight:800">{{ summary.vehicles }}</div></div>
+  <div class="card"><div class="small muted">حجم الصفقات المتوقع (من المتابعات)</div><div style="font-size:22px;font-weight:800" class="ltr">{{ '{:,.0f}'.format(summary.expected_deal_size) }}</div><div class="small muted">مقابل {{ summary.actual_vehicles }} مركبة فُعّلت فعليًا</div></div>
+</div>
+<div class="card tablewrap"><table>
+  <tr><th>حسب نوع العملية</th><th>عدد العمليات</th><th>عدد المركبات</th></tr>
+  {% for k, v in summary.by_operation.items() %}<tr><td>{{ k }}</td><td class="ltr">{{ v.ops }}</td><td class="ltr">{{ v.vehicles }}</td></tr>{% endfor %}
+  <tr><th>حسب نوع الاشتراك</th><th></th><th></th></tr>
+  {% for k, v in summary.by_subscription.items() %}<tr><td>{{ k }}</td><td class="ltr">{{ v.ops }}</td><td class="ltr">{{ v.vehicles }}</td></tr>{% endfor %}
+  <tr><th>حسب نوع المركبات</th><th></th><th></th></tr>
+  {% for k, v in summary.by_vehicle.items() %}<tr><td>{{ k }}</td><td class="ltr">{{ v.ops }}</td><td class="ltr">{{ v.vehicles }}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+
+<style>
+.fl-matches{position:absolute;z-index:30;background:var(--panel);border:1px solid var(--line);border-radius:10px;max-height:240px;overflow:auto;width:100%;box-shadow:0 8px 24px rgba(0,0,0,.12)}
+.fl-matches button{display:block;width:100%;text-align:right;background:none;border:0;border-bottom:1px solid var(--line);padding:8px 10px;cursor:pointer;font:inherit;color:inherit}
+.fl-matches button:hover{background:var(--hover,rgba(102,72,157,.08))}
+</style>
+<script>
+(function(){
+  var matchUrl='{{ base_url }}/match';
+  function wire(inpId, boxId, cidId, phoneId, emailId){
+    var inp=document.getElementById(inpId), box=document.getElementById(boxId), cid=document.getElementById(cidId);
+    if(!inp) return; var timer=null;
+    inp.addEventListener('input', function(){
+      cid.value='';
+      var q=inp.value.trim(); if(q.length<2){ box.style.display='none'; return; }
+      clearTimeout(timer);
+      timer=setTimeout(function(){
+        fetch(matchUrl+'?q='+encodeURIComponent(q)).then(function(r){return r.json()}).then(function(d){
+          var items=(d&&d.items)||[]; if(!items.length){ box.style.display='none'; return; }
+          box.innerHTML='';
+          items.forEach(function(it){
+            var b=document.createElement('button'); b.type='button';
+            b.innerHTML='<b translate="no">'+it.name+'</b>'+(it.city?' <span class="muted small">'+it.city+'</span>':'')+
+              (it.crm?' <span class="pill ok">عميل CRM</span>':'');
+            b.addEventListener('click', function(){
+              inp.value=it.name; cid.value=it.id;
+              if(phoneId && it.phone){var p=document.getElementById(phoneId); if(p&&!p.value)p.value=it.phone;}
+              if(emailId && it.email){var e=document.getElementById(emailId); if(e&&!e.value)e.value=it.email;}
+              box.style.display='none';
+            });
+            box.appendChild(b);
+          });
+          box.style.display='block';
+        }).catch(function(){ box.style.display='none'; });
+      }, 220);
+    });
+    document.addEventListener('click', function(e){ if(!box.contains(e.target) && e.target!==inp) box.style.display='none'; });
+  }
+  wire('fl_company_name','fl_matches','fl_company_id','fl_phone','fl_email');
+  wire('v_company_name','v_matches','v_company_id',null,null);
+})();
+</script>
+{% endblock %}

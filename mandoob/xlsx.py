@@ -68,5 +68,9 @@ def workbook(sheets: list[tuple[str, list[str], list[list]]], title_rows: dict |
 
 def response(data: bytes, filename: str):
     from fastapi import Response
+    from urllib.parse import quote
+    # اسم الملف قد يحوي حروفًا عربية؛ ترويسة HTTP تُرمَّز latin-1 فقط.
+    ascii_name = filename.encode("ascii", "ignore").decode("ascii") or "report.xlsx"
+    disp = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f"attachment; filename={filename}", "Cache-Control": "no-store"})
+                    headers={"Content-Disposition": disp, "Cache-Control": "no-store"})
