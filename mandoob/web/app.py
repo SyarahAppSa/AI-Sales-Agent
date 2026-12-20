@@ -5,6 +5,7 @@ import hashlib
 import os
 import json
 import logging
+import secrets
 import threading
 import re
 from datetime import date, datetime, timedelta
@@ -3253,9 +3254,11 @@ def companies(request: Request, status: str = "complete", q: str = "", city: str
 
 def _contact_ctx(s, c):
     from ..contact import STATUSES, UPDATE_CHOICES, history, summary
+    from ..followup_log import RESULT_CHOICES, company_prefill
     return {"cs": summary(s, c), "chist": history(s, c.id), "STATUSES": STATUSES, "UPDATE_CHOICES": UPDATE_CHOICES,
             "owners": list(s.scalars(select(User).where(User.active.is_(True)).order_by(User.name))),
-            "base": f"/companies/{c.id}"}
+            "base": f"/companies/{c.id}", "fl_prefill": company_prefill(s, c), "FL_RESULTS": RESULT_CHOICES,
+            "fl_token": secrets.token_hex(8)}
 
 
 def _csum(s, companies_):
@@ -4132,6 +4135,271 @@ def task_done(tid: int, request: Request, note: str = Form(""), user: User = Dep
     log_activity(s, c.id, "task_done", f"أُنجزت المهمة: {t.title}", note, user_id=user.id)
     flash(request, "أُنجزت المهمة")
     return back(request.headers.get("referer") or "/followups")
+
+
+# ---------------------------------------------------------------- سجل المتابعة وسجل المركبات
+
+def _fl_date(v: str | None) -> Optional[date]:
+    try:
+        return date.fromisoformat(v) if v else None
+    except ValueError:
+        return None
+
+
+def _fl_float(v: str | None) -> Optional[float]:
+    v = (v or "").strip().replace(",", "")
+    if not v:
+        return None
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def _fl_next(v: str | None) -> Optional[datetime]:
+    if not v:
+        return None
+    try:
+        return riyadh_to_utc(datetime.fromisoformat(v))
+    except ValueError:
+        return None
+
+
+def _fl_range(period: str, start: str, end: str) -> tuple[str, str]:
+    """يحوّل الفترة السريعة (today/week/month) إلى تاريخَي بداية ونهاية. التاريخ الصريح يتقدّم على الفترة."""
+    if start or end:
+        return start, end
+    today = riyadh_today()
+    if period == "today":
+        return today.isoformat(), today.isoformat()
+    if period == "week":
+        return (today - timedelta(days=6)).isoformat(), today.isoformat()
+    if period == "month":
+        return today.replace(day=1).isoformat(), today.isoformat()
+    return start, end
+
+
+def _render_followup_log(request: Request, s, user: User, *, portal: bool, view: str = "log",
+                         q: str = "", owner: str = "", result: str = "", start: str = "", end: str = "",
+                         period: str = ""):
+    from ..followup_log import RESULT_CHOICES, list_entries, pending_followups
+    from ..contact import STATUSES
+    from ..reports import sales_team_members
+    start, end = _fl_range(period, start, end)
+    oid = int(owner) if owner and owner.isdigit() else None
+    d_start, d_end = _fl_date(start), _fl_date(end)
+    entries, total = list_entries(s, user, q=q, owner_id=oid, result=result, start=d_start, end=d_end)
+    today_list = pending_followups(s, user)
+    overdue_list = pending_followups(s, user, overdue_only=True)
+    roster = sales_team_members(s, user)
+    base_url = "/portal/followup-log" if portal else "/followup-log"
+    return render(request, "followup_log.html", user, s, portal=portal, view=view, entries=entries,
+                  total=total, today_list=today_list, overdue_list=overdue_list, roster=roster,
+                  RESULTS=RESULT_CHOICES, STATUSES=STATUSES, base_url=base_url, token=secrets.token_hex(8),
+                  filters={"q": q, "owner": owner, "result": result, "start": start, "end": end, "period": period})
+
+
+def _do_add_entry(request: Request, s, user: User, form, *, source: str, back_to: str):
+    from ..followup_log import add_entry
+    cid = form.get("company_id")
+    cid = int(cid) if cid and str(cid).isdigit() else None
+    result = form.get("result") or "contacted"
+    try:
+        add_entry(s, user, company_id=cid, company_name=form.get("company_name") or "",
+                  contact_person=form.get("contact_person") or "", title=form.get("title") or "",
+                  phone=form.get("phone") or "", email=(form.get("email") or None),
+                  notes=form.get("note") or form.get("notes") or "",
+                  deal_size=_fl_float(form.get("deal_size")), result=result,
+                  next_at=_fl_next(form.get("next_at")), source=source,
+                  dedupe_token=form.get("token") or "")
+        flash(request, "حُفظت المتابعة وظهرت في سجل المتابعة والسجل الزمني للعميل.")
+    except Exception as e:  # noqa: BLE001
+        flash(request, f"تعذّر حفظ المتابعة: {e}", "err")
+    return back(back_to)
+
+
+@app.get("/followup-log", response_class=HTMLResponse)
+def followup_log_page(request: Request, view: str = "log", q: str = "", owner: str = "", result: str = "",
+                      start: str = "", end: str = "", period: str = "", user: User = Depends(current_user),
+                      s=Depends(get_db, scope="function")):
+    return _render_followup_log(request, s, user, portal=False, view=view, q=q, owner=owner,
+                                result=result, start=start, end=end, period=period)
+
+
+@app.post("/followup-log/add")
+async def followup_log_add(request: Request, user: User = Depends(current_user),
+                           s=Depends(get_db, scope="function")):
+    form = await request.form()
+    return _do_add_entry(request, s, user, form, source="manual", back_to="/followup-log")
+
+
+@app.get("/followup-log/match")
+def followup_log_match(q: str = "", user: User = Depends(current_user), s=Depends(get_db, scope="function")):
+    from ..followup_log import match_companies
+    return JSONResponse({"items": match_companies(s, q)})
+
+
+@app.get("/portal/followup-log", response_class=HTMLResponse)
+def portal_followup_log(request: Request, view: str = "log", q: str = "", result: str = "",
+                        start: str = "", end: str = "", period: str = "", user: User = Depends(staff_user),
+                        s=Depends(get_db, scope="function")):
+    return _render_followup_log(request, s, user, portal=True, view=view, q=q, result=result,
+                                start=start, end=end, period=period)
+
+
+@app.post("/portal/followup-log/add")
+async def portal_followup_log_add(request: Request, user: User = Depends(staff_user),
+                                  s=Depends(get_db, scope="function")):
+    form = await request.form()
+    return _do_add_entry(request, s, user, form, source="manual", back_to="/portal/followup-log")
+
+
+@app.get("/portal/followup-log/match")
+def portal_followup_log_match(q: str = "", user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    from ..followup_log import match_companies
+    return JSONResponse({"items": match_companies(s, q)})
+
+
+def _followup_xlsx(s, user: User, q="", owner="", result="", start="", end="", period=""):
+    from ..followup_log import followup_sheet
+    from ..xlsx import response, workbook
+    start, end = _fl_range(period, start, end)
+    oid = int(owner) if owner and owner.isdigit() else None
+    sheet = followup_sheet(s, user, q=q, owner_id=oid, result=result, start=_fl_date(start), end=_fl_date(end))
+    return response(workbook([sheet]), "followup-log.xlsx")
+
+
+@app.get("/followup-log.xlsx")
+def followup_log_xlsx(request: Request, q: str = "", owner: str = "", result: str = "", start: str = "",
+                      end: str = "", period: str = "", user: User = Depends(current_user),
+                      s=Depends(get_db, scope="function")):
+    return _followup_xlsx(s, user, q=q, owner=owner, result=result, start=start, end=end, period=period)
+
+
+@app.get("/portal/followup-log.xlsx")
+def portal_followup_log_xlsx(request: Request, q: str = "", result: str = "", start: str = "", end: str = "",
+                             period: str = "", user: User = Depends(staff_user),
+                             s=Depends(get_db, scope="function")):
+    return _followup_xlsx(s, user, q=q, result=result, start=start, end=end, period=period)
+
+
+def _vehicles_xlsx(s, user: User, start="", end="", owner="", period=""):
+    from ..followup_log import vehicles_sheets
+    from ..xlsx import response, workbook
+    start, end = _fl_range(period, start, end)
+    oid = int(owner) if owner and owner.isdigit() else None
+    d_start = _fl_date(start) or riyadh_today().replace(day=1)
+    d_end = _fl_date(end) or riyadh_today()
+    sheets, title_rows = vehicles_sheets(s, user, d_start, d_end, owner_id=oid)
+    return response(workbook(sheets, title_rows=title_rows), "vehicles.xlsx")
+
+
+@app.get("/vehicles.xlsx")
+def vehicles_xlsx(request: Request, start: str = "", end: str = "", owner: str = "", period: str = "",
+                  user: User = Depends(current_user), s=Depends(get_db, scope="function")):
+    return _vehicles_xlsx(s, user, start=start, end=end, owner=owner, period=period)
+
+
+@app.get("/portal/vehicles.xlsx")
+def portal_vehicles_xlsx(request: Request, start: str = "", end: str = "", period: str = "",
+                         user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    return _vehicles_xlsx(s, user, start=start, end=end, period=period)
+
+
+def _to_followup_log(request: Request, s, user: User, c: Company, form, back_to: str):
+    from ..followup_log import add_entry
+    try:
+        add_entry(s, user, company_id=c.id, company_name=c.name,
+                  contact_person=form.get("contact_person") or "", title=form.get("title") or "",
+                  phone=form.get("phone") or "", email=(form.get("email") or None),
+                  notes=form.get("note") or "", deal_size=_fl_float(form.get("deal_size")),
+                  result=form.get("result") or "contacted", next_at=_fl_next(form.get("next_at")),
+                  source="company", dedupe_token=form.get("token") or "")
+        flash(request, "حُفظت المتابعة في «سجل المتابعة» وظهرت في السجل الزمني للعميل.")
+    except Exception as e:  # noqa: BLE001
+        flash(request, f"تعذّر التحويل: {e}", "err")
+    return back(back_to)
+
+
+@app.post("/companies/{cid}/to-followup-log")
+async def company_to_followup_log(cid: int, request: Request, user: User = Depends(current_user),
+                                  s=Depends(get_db, scope="function")):
+    c = s.get(Company, cid) or _404()
+    form = await request.form()
+    return _to_followup_log(request, s, user, c, form, _safe_back(request, f"/companies/{cid}"))
+
+
+@app.post("/portal/companies/{cid}/to-followup-log")
+async def portal_company_to_followup_log(cid: int, request: Request, user: User = Depends(staff_user),
+                                         s=Depends(get_db, scope="function")):
+    c = s.get(Company, cid) or _404()
+    form = await request.form()
+    return _to_followup_log(request, s, user, c, form, _safe_back(request, f"/portal/companies/{cid}"))
+
+
+def _render_vehicles(request: Request, s, user: User, *, portal: bool, start: str = "", end: str = "",
+                     owner: str = "", period: str = ""):
+    from ..followup_log import (VEHICLE_TYPES, OPERATION_TYPES, SUBSCRIPTION_TYPES, list_vehicles,
+                                summary as fl_summary)
+    from ..reports import sales_team_members
+    start, end = _fl_range(period, start, end)
+    oid = int(owner) if owner and owner.isdigit() else None
+    d_start = _fl_date(start) or riyadh_today().replace(day=1)
+    d_end = _fl_date(end) or riyadh_today()
+    recs = list_vehicles(s, user, start=d_start, end=d_end, owner_id=oid)
+    summ = fl_summary(s, user, d_start, d_end, owner_id=oid)
+    roster = sales_team_members(s, user)
+    base_url = "/portal/vehicles" if portal else "/vehicles"
+    return render(request, "vehicles.html", user, s, portal=portal, records=recs, summary=summ,
+                  roster=roster, VEHICLE_TYPES=VEHICLE_TYPES, OPERATION_TYPES=OPERATION_TYPES,
+                  SUBSCRIPTION_TYPES=SUBSCRIPTION_TYPES, base_url=base_url,
+                  filters={"start": d_start.isoformat(), "end": d_end.isoformat(), "owner": owner,
+                           "period": period})
+
+
+def _do_add_vehicle(request: Request, s, user: User, form, *, back_to: str):
+    from ..followup_log import add_vehicle
+    cid = form.get("company_id")
+    cid = int(cid) if cid and str(cid).isdigit() else None
+    try:
+        count = int(form.get("vehicle_count") or 0)
+    except ValueError:
+        count = 0
+    try:
+        add_vehicle(s, user, company_id=cid, company_name=form.get("company_name") or "",
+                    vehicle_count=count, vehicle_type=form.get("vehicle_type") or "",
+                    operation_type=form.get("operation_type") or "",
+                    subscription_type=form.get("subscription_type") or "",
+                    activation_date=_fl_date(form.get("activation_date")), notes=form.get("notes") or "")
+        flash(request, "سُجّلت المركبات في «سجل المركبات» واحتُسبت في الملخص.")
+    except Exception as e:  # noqa: BLE001
+        flash(request, f"تعذّر حفظ سجل المركبات: {e}", "err")
+    return back(back_to)
+
+
+@app.get("/vehicles", response_class=HTMLResponse)
+def vehicles_page(request: Request, start: str = "", end: str = "", owner: str = "", period: str = "",
+                  user: User = Depends(current_user), s=Depends(get_db, scope="function")):
+    return _render_vehicles(request, s, user, portal=False, start=start, end=end, owner=owner, period=period)
+
+
+@app.post("/vehicles/add")
+async def vehicles_add(request: Request, user: User = Depends(current_user), s=Depends(get_db, scope="function")):
+    form = await request.form()
+    return _do_add_vehicle(request, s, user, form, back_to="/vehicles")
+
+
+@app.get("/portal/vehicles", response_class=HTMLResponse)
+def portal_vehicles_page(request: Request, start: str = "", end: str = "", period: str = "",
+                         user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
+    return _render_vehicles(request, s, user, portal=True, start=start, end=end, period=period)
+
+
+@app.post("/portal/vehicles/add")
+async def portal_vehicles_add(request: Request, user: User = Depends(staff_user),
+                              s=Depends(get_db, scope="function")):
+    form = await request.form()
+    return _do_add_vehicle(request, s, user, form, back_to="/portal/vehicles")
 
 
 # ---------------------------------------------------------------- العروض والمرفقات
@@ -5364,10 +5632,18 @@ def portal_company(cid: int, request: Request, user: User = Depends(staff_user),
     from ..permissions import visible_owner_ids
     ids = visible_owner_ids(s, user)
     owners = list(s.scalars(select(User).where(User.active.is_(True), *( [User.id.in_(ids)] if ids is not None else []))))
+    from ..followup_log import RESULT_CHOICES, company_prefill
+    fl_prefill = company_prefill(s, c)
+    # لا نكشف للموظف ما لا تسمح له صلاحيته برؤيته (الهاتف/البريد) في نموذج التحويل
+    if not can(user, "see_phone"):
+        fl_prefill["phone"] = ""
+    if not can(user, "see_email"):
+        fl_prefill["email"] = ""
     return render(request, "portal_company.html", user, s, c=c, timeline=timeline, tasks=tasks, msgs=msgs,
                   can=lambda p: can(user, p), mask=lambda t: mask_text(user, t), cs=summary(s, c),
                   chist=history(s, c.id), STATUSES=STATUSES, UPDATE_CHOICES=UPDATE_CHOICES, owners=owners,
-                  base=f"/portal/companies/{c.id}")
+                  base=f"/portal/companies/{c.id}", fl_prefill=fl_prefill, FL_RESULTS=RESULT_CHOICES,
+                  fl_token=secrets.token_hex(8))
 
 
 def _require(user: User, perm: str):
