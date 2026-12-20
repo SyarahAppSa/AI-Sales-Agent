@@ -4182,7 +4182,9 @@ def _fl_range(period: str, start: str, end: str) -> tuple[str, str]:
 def _render_followup_log(request: Request, s, user: User, *, portal: bool, view: str = "log",
                          q: str = "", owner: str = "", result: str = "", start: str = "", end: str = "",
                          period: str = ""):
-    from ..followup_log import RESULT_CHOICES, list_entries, pending_followups
+    """تقرير المبيعات الموحّد: المتابعات + متابعات اليوم/المتأخرة + المركبات + الملخص (كملف Excel المرجعي)."""
+    from ..followup_log import (RESULT_CHOICES, VEHICLE_TYPES, OPERATION_TYPES, SUBSCRIPTION_TYPES,
+                                list_entries, pending_followups, list_vehicles, summary as fl_summary)
     from ..contact import STATUSES
     from ..reports import sales_team_members
     start, end = _fl_range(period, start, end)
@@ -4191,12 +4193,21 @@ def _render_followup_log(request: Request, s, user: User, *, portal: bool, view:
     entries, total = list_entries(s, user, q=q, owner_id=oid, result=result, start=d_start, end=d_end)
     today_list = pending_followups(s, user)
     overdue_list = pending_followups(s, user, overdue_only=True)
+    # المركبات والملخص على نفس الفترة (الشهر الحالي افتراضًا)
+    v_start = d_start or riyadh_today().replace(day=1)
+    v_end = d_end or riyadh_today()
+    records = list_vehicles(s, user, start=v_start, end=v_end, owner_id=oid)
+    summ = fl_summary(s, user, v_start, v_end, owner_id=oid)
     roster = sales_team_members(s, user)
     base_url = "/portal/followup-log" if portal else "/followup-log"
-    return render(request, "followup_log.html", user, s, portal=portal, view=view, entries=entries,
+    return render(request, "sales_log.html", user, s, portal=portal, view=view, entries=entries,
                   total=total, today_list=today_list, overdue_list=overdue_list, roster=roster,
+                  records=records, summary=summ, VEHICLE_TYPES=VEHICLE_TYPES, OPERATION_TYPES=OPERATION_TYPES,
+                  SUBSCRIPTION_TYPES=SUBSCRIPTION_TYPES, vehicles_post=("/portal/vehicles/add" if portal else "/vehicles/add"),
                   RESULTS=RESULT_CHOICES, STATUSES=STATUSES, base_url=base_url, token=secrets.token_hex(8),
-                  filters={"q": q, "owner": owner, "result": result, "start": start, "end": end, "period": period})
+                  period_label={"today": "يومي", "week": "أسبوعي", "month": "شهري"}.get(period, ""),
+                  filters={"q": q, "owner": owner, "result": result, "start": start, "end": end, "period": period,
+                           "v_start": v_start.isoformat(), "v_end": v_end.isoformat()})
 
 
 def _do_add_entry(request: Request, s, user: User, form, *, source: str, back_to: str):
@@ -4261,12 +4272,15 @@ def portal_followup_log_match(q: str = "", user: User = Depends(staff_user), s=D
 
 
 def _followup_xlsx(s, user: User, q="", owner="", result="", start="", end="", period=""):
-    from ..followup_log import followup_sheet
+    """ملف Excel واحد كامل كملف المرجع: الملخص، سجل المركبات، متابعة العملاء، القوائم."""
+    from ..followup_log import sales_workbook
     from ..xlsx import response, workbook
     start, end = _fl_range(period, start, end)
     oid = int(owner) if owner and owner.isdigit() else None
-    sheet = followup_sheet(s, user, q=q, owner_id=oid, result=result, start=_fl_date(start), end=_fl_date(end))
-    return response(workbook([sheet]), "followup-log.xlsx")
+    v_start = _fl_date(start) or riyadh_today().replace(day=1)
+    v_end = _fl_date(end) or riyadh_today()
+    sheets, title_rows = sales_workbook(s, user, v_start, v_end, owner_id=oid, q=q, result=result)
+    return response(workbook(sheets, title_rows=title_rows), "تقرير-المبيعات.xlsx")
 
 
 @app.get("/followup-log.xlsx")
@@ -4283,27 +4297,17 @@ def portal_followup_log_xlsx(request: Request, q: str = "", result: str = "", st
     return _followup_xlsx(s, user, q=q, result=result, start=start, end=end, period=period)
 
 
-def _vehicles_xlsx(s, user: User, start="", end="", owner="", period=""):
-    from ..followup_log import vehicles_sheets
-    from ..xlsx import response, workbook
-    start, end = _fl_range(period, start, end)
-    oid = int(owner) if owner and owner.isdigit() else None
-    d_start = _fl_date(start) or riyadh_today().replace(day=1)
-    d_end = _fl_date(end) or riyadh_today()
-    sheets, title_rows = vehicles_sheets(s, user, d_start, d_end, owner_id=oid)
-    return response(workbook(sheets, title_rows=title_rows), "vehicles.xlsx")
-
-
 @app.get("/vehicles.xlsx")
 def vehicles_xlsx(request: Request, start: str = "", end: str = "", owner: str = "", period: str = "",
                   user: User = Depends(current_user), s=Depends(get_db, scope="function")):
-    return _vehicles_xlsx(s, user, start=start, end=end, owner=owner, period=period)
+    # اسم قديم — يعيد الملف الموحّد الكامل نفسه
+    return _followup_xlsx(s, user, owner=owner, start=start, end=end, period=period)
 
 
 @app.get("/portal/vehicles.xlsx")
 def portal_vehicles_xlsx(request: Request, start: str = "", end: str = "", period: str = "",
                          user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
-    return _vehicles_xlsx(s, user, start=start, end=end, period=period)
+    return _followup_xlsx(s, user, start=start, end=end, period=period)
 
 
 def _to_followup_log(request: Request, s, user: User, c: Company, form, back_to: str):
@@ -4337,26 +4341,6 @@ async def portal_company_to_followup_log(cid: int, request: Request, user: User 
     return _to_followup_log(request, s, user, c, form, _safe_back(request, f"/portal/companies/{cid}"))
 
 
-def _render_vehicles(request: Request, s, user: User, *, portal: bool, start: str = "", end: str = "",
-                     owner: str = "", period: str = ""):
-    from ..followup_log import (VEHICLE_TYPES, OPERATION_TYPES, SUBSCRIPTION_TYPES, list_vehicles,
-                                summary as fl_summary)
-    from ..reports import sales_team_members
-    start, end = _fl_range(period, start, end)
-    oid = int(owner) if owner and owner.isdigit() else None
-    d_start = _fl_date(start) or riyadh_today().replace(day=1)
-    d_end = _fl_date(end) or riyadh_today()
-    recs = list_vehicles(s, user, start=d_start, end=d_end, owner_id=oid)
-    summ = fl_summary(s, user, d_start, d_end, owner_id=oid)
-    roster = sales_team_members(s, user)
-    base_url = "/portal/vehicles" if portal else "/vehicles"
-    return render(request, "vehicles.html", user, s, portal=portal, records=recs, summary=summ,
-                  roster=roster, VEHICLE_TYPES=VEHICLE_TYPES, OPERATION_TYPES=OPERATION_TYPES,
-                  SUBSCRIPTION_TYPES=SUBSCRIPTION_TYPES, base_url=base_url,
-                  filters={"start": d_start.isoformat(), "end": d_end.isoformat(), "owner": owner,
-                           "period": period})
-
-
 def _do_add_vehicle(request: Request, s, user: User, form, *, back_to: str):
     from ..followup_log import add_vehicle
     cid = form.get("company_id")
@@ -4377,29 +4361,27 @@ def _do_add_vehicle(request: Request, s, user: User, form, *, back_to: str):
     return back(back_to)
 
 
-@app.get("/vehicles", response_class=HTMLResponse)
-def vehicles_page(request: Request, start: str = "", end: str = "", owner: str = "", period: str = "",
-                  user: User = Depends(current_user), s=Depends(get_db, scope="function")):
-    return _render_vehicles(request, s, user, portal=False, start=start, end=end, owner=owner, period=period)
+@app.get("/vehicles")
+def vehicles_page(request: Request, user: User = Depends(current_user)):
+    return RedirectResponse("/followup-log?view=vehicles", status_code=307)
 
 
 @app.post("/vehicles/add")
 async def vehicles_add(request: Request, user: User = Depends(current_user), s=Depends(get_db, scope="function")):
     form = await request.form()
-    return _do_add_vehicle(request, s, user, form, back_to="/vehicles")
+    return _do_add_vehicle(request, s, user, form, back_to="/followup-log?view=vehicles")
 
 
-@app.get("/portal/vehicles", response_class=HTMLResponse)
-def portal_vehicles_page(request: Request, start: str = "", end: str = "", period: str = "",
-                         user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
-    return _render_vehicles(request, s, user, portal=True, start=start, end=end, period=period)
+@app.get("/portal/vehicles")
+def portal_vehicles_page(request: Request, user: User = Depends(staff_user)):
+    return RedirectResponse("/portal/followup-log?view=vehicles", status_code=307)
 
 
 @app.post("/portal/vehicles/add")
 async def portal_vehicles_add(request: Request, user: User = Depends(staff_user),
                               s=Depends(get_db, scope="function")):
     form = await request.form()
-    return _do_add_vehicle(request, s, user, form, back_to="/portal/vehicles")
+    return _do_add_vehicle(request, s, user, form, back_to="/portal/followup-log?view=vehicles")
 
 
 # ---------------------------------------------------------------- العروض والمرفقات

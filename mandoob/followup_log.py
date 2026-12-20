@@ -381,3 +381,17 @@ def vehicles_sheets(s: Session, user: User, start: date, end: date, owner_id: in
                                    "نوع الاشتراك", "تاريخ التفعيل", "ملاحظات", "موظف المبيعات"], veh_rows)
     title_rows = {"الملخص": [["ملخص المبيعات"], ["من تاريخ", start.isoformat(), "إلى تاريخ", end.isoformat()]]}
     return [summary_sheet, veh_sheet], title_rows
+
+
+def sales_workbook(s: Session, user: User, start: date, end: date, owner_id: int | None = None,
+                   **followup_filters) -> tuple:
+    """المصنّف الكامل كملف المرجع: الملخص ← سجل المركبات ← متابعة العملاء ← القوائم. يعيد (الأوراق، سطور العنوان)."""
+    (summary_sheet, veh_sheet), title_rows = vehicles_sheets(s, user, start, end, owner_id=owner_id)
+    fu_sheet = followup_sheet(s, user, start=start, end=end, owner_id=owner_id, **followup_filters)
+    # ورقة «القوائم» المرجعية (القيم الثابتة للقوائم المنسدلة)
+    n = max(len(VEHICLE_TYPES), len(OPERATION_TYPES), len(SUBSCRIPTION_TYPES))
+    list_rows = [[VEHICLE_TYPES[i] if i < len(VEHICLE_TYPES) else "",
+                  OPERATION_TYPES[i] if i < len(OPERATION_TYPES) else "",
+                  SUBSCRIPTION_TYPES[i] if i < len(SUBSCRIPTION_TYPES) else ""] for i in range(n)]
+    lists_sheet = ("القوائم", ["نوع المركبات", "نوع العملية", "نوع الاشتراك"], list_rows)
+    return [summary_sheet, veh_sheet, fu_sheet, lists_sheet], title_rows
