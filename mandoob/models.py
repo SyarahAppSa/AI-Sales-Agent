@@ -1218,3 +1218,65 @@ class TeamGiftLead(Base):
     touched_by_name: Mapped[str] = mapped_column(String(120), default="")
     touched_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     history: Mapped[list] = mapped_column(JSON, default=list)
+
+
+# ---------------------------------------------------------------- سجل المتابعة وسجل المركبات
+
+class FollowupEntry(Base):
+    """صف واحد في «سجل المتابعة»: تواصل مسجّل من موظف مع شركة، بحقول ملف المتابعة.
+
+    - append-only: كل مكالمة = صف بتاريخه ونتيجته؛ لا يُمسح ما قبله.
+    - يُربط بسجل المنشأة (company_id) إن اختير عميل مطابق، فيظهر في السجل الزمني للعميل.
+    - موعد المتابعة القادمة يُنشئ مهمة (task_id) فتظهر في «متابعات اليوم» ويصل التذكير في موعده.
+    - dedupe_key يمنع ازدواج الضغط على نفس التواصل (الحفظ مرة واحدة)."""
+    __tablename__ = "followup_entries"
+    __table_args__ = (
+        Index("ix_followup_owner_created", "sales_user_id", "created_at"),
+        Index("ix_followup_company", "company_id"),
+        Index("ix_followup_next", "next_followup_at"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    # الموظف صاحب المتابعة (يُعبّأ من حسابه تلقائيًا)
+    sales_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), index=True)
+    sales_name: Mapped[str] = mapped_column(String(120), default="")
+    # الربط بسجل المنشأة (اختياري) + لقطة الاسم كما كُتب
+    company_id: Mapped[Optional[int]] = mapped_column(ForeignKey("companies.id"))
+    company_name: Mapped[str] = mapped_column(String(300), default="")
+    # حقول ملف المتابعة
+    contact_person: Mapped[str] = mapped_column(String(200), default="")   # اسم الشخص الذي تم التواصل معه
+    title: Mapped[str] = mapped_column(String(200), default="")            # المسمى الوظيفي
+    phone: Mapped[str] = mapped_column(String(60), default="")             # رقم التواصل (كما كُتب)
+    phone_e164: Mapped[str] = mapped_column(String(40), default="")        # صيغة موحّدة للمطابقة
+    email: Mapped[Optional[str]] = mapped_column(String(200))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    deal_size: Mapped[Optional[float]] = mapped_column(Float)             # حجم الصفقة المتوقع
+    # تاريخ التواصل ونتيجته وموعد المتابعة القادمة
+    contact_date: Mapped[Optional[date]] = mapped_column(Date)
+    result: Mapped[str] = mapped_column(String(30), default="contacted")   # من contact.STATUSES
+    next_followup_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
+    # الربط بالمهمة (للتذكير والتقرير اليومي) والمصدر ومفتاح منع التكرار
+    task_id: Mapped[Optional[int]] = mapped_column(ForeignKey("tasks.id"))
+    source: Mapped[str] = mapped_column(String(20), default="manual")      # manual / company / team_gift
+    dedupe_key: Mapped[str] = mapped_column(String(80), default="", index=True)
+
+
+class VehicleRecord(Base):
+    """صف في «سجل المركبات»: تفعيل اشتراك أو إضافة مركبات لعميل، لحساب الملخص بالفترة."""
+    __tablename__ = "vehicle_records"
+    __table_args__ = (
+        Index("ix_vehicle_activation", "activation_date"),
+        Index("ix_vehicle_company", "company_id"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    company_id: Mapped[Optional[int]] = mapped_column(ForeignKey("companies.id"))
+    company_name: Mapped[str] = mapped_column(String(300), default="")
+    vehicle_count: Mapped[int] = mapped_column(Integer, default=0)         # عدد المركبات
+    vehicle_type: Mapped[str] = mapped_column(String(60), default="")     # نوع المركبات
+    operation_type: Mapped[str] = mapped_column(String(40), default="")   # اشتراك جديد / إضافات
+    subscription_type: Mapped[str] = mapped_column(String(40), default="")  # كاش باك / غير مسترد
+    activation_date: Mapped[Optional[date]] = mapped_column(Date)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    sales_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), index=True)
+    sales_name: Mapped[str] = mapped_column(String(120), default="")
