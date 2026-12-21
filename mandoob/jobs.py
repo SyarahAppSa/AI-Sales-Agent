@@ -214,6 +214,14 @@ def reminders_tick() -> int:
     return n
 
 
+def team_gift_release_tick() -> int:
+    """إرجاع عملاء الهدية المستلَمين بلا تواصل (منذ RELEASE_DAYS) إلى «المتاحة»."""
+    from . import team_gift as TG
+    with session_scope() as s:
+        released = TG.release_stale_claims(s)
+    return len(released)
+
+
 def daily_report_tick(force: bool = False) -> bool:
     sched = get_setting("schedule", DEFAULT_SCHEDULE)
     if not force and not _due(sched.get("daily_report_time", "18:00"), "daily_report_done"):
