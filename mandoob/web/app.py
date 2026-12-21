@@ -5330,18 +5330,21 @@ def _tg_view(request, s, user, *, base: str, is_admin: bool, bid: int = 0,
     leads, total, filters = ([], 0, {"cities": [], "sectors": []})
     counts = {"available": 0, "mine": 0, "claimed": 0}
     owners = []
+    breakdown = []
     if batch is not None:
         leads, total, filters = TG.batch_leads(s, batch.id, q=q, city=city, sector=sector,
                                                scope=scope, owner_id=owner_id, page=page)
         counts = TG.scope_counts(s, batch.id, user.id)
         if is_admin:
             owners = TG.claimed_owners(s, batch.id)
+            if tab == "all":
+                breakdown = TG.owner_breakdown(s, batch.id)
     per = 60
     pages = max(1, (total + per - 1) // per)
     return render(request, "team_gift.html", user, s, base=base, is_admin_view=is_admin,
                   batch=batch, batches=batches, leads=leads, total=total,
                   filters=filters, q=q, city=city, sector=sector, page=max(1, page), pages=pages,
-                  tab=tab, owner=owner, counts=counts, owners=owners,
+                  tab=tab, owner=owner, counts=counts, owners=owners, breakdown=breakdown,
                   touch_status=TG.TOUCH_STATUS, can_claim=(can(user, "update_status") or _is_admin(user)))
 
 
