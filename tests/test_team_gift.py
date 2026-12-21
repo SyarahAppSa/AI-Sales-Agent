@@ -325,9 +325,12 @@ def test_http_permissions_and_shared_view():
         lid = lead.id
     r = rep1_c.post(f"/portal/team-gift/lead/{lid}/claim", follow_redirects=False)
     assert r.status_code == 303
-    # يظهر للموظف الثاني أنه مُستلم باسم الأول
+    # بعد الاستلام يختفي العميل من «المتاحة» لدى الزميل (منع ازدواج الاتصال)
     p2b = rep2_c.get(f"/portal/team-gift?bid={bid}")
-    assert "مستلم:" in p2b.text and "gift.rep1" in p2b.text
+    assert "مؤسسة النقل الجديدة" not in p2b.text
+    # ويظهر مُستلَمًا باسم الأول في عرض المدير «الكل»
+    p_all = admin_c.get(f"/team-gift?bid={bid}&tab=all")
+    assert "مستلم:" in p_all.text and "gift.rep1" in p_all.text
 
 
 # ---------------------------------------------------------------- الأداء: مطابقة مجمّعة بلا N+1
@@ -380,3 +383,79 @@ def test_bulk_match_links_phone_and_email_without_n_plus_1():
         # لا N+1: عدد استعلامات contacts/companies ثابت صغير (≤6) رغم 8 صفوف مُطابَقة
         # (قديمًا كان ~16: استعلامان لكل صف). يحرس ضد عودة الانحدار.
         assert counter["n"] <= 6, f"عدد استعلامات المطابقة {counter['n']} يشير لعودة N+1"
+
+
+# ---------------------------------------------------------------- التبويبات: المتاحة / عملائي / الكل
+
+def test_scope_filters_counts_and_owners():
+    """batch_leads(scope)، scope_counts، claimed_owners بعد استلام موظف لعميل."""
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1, r2 = _user(s, REP1), _user(s, REP2)
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "scope.xlsx")
+        TG.publish(s, batch, admin)
+        bid, r1id, r2id = batch.id, r1.id, r2.id
+        total_rows = len(list(s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid))))
+        lead = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid, TeamGiftLead.row_idx == 1))
+        lid = lead.id
+        ok, _ = TG.claim(s, lead, r1)
+        assert ok
+        # المتاحة تستثني المستلَم
+        avail, t_av, _ = TG.batch_leads(s, bid, scope="available")
+        assert all(l.id != lid for l in avail) and t_av == total_rows - 1
+        # عملائي: للمستلِم فقط
+        mine1, t1, _ = TG.batch_leads(s, bid, scope="mine", owner_id=r1id)
+        assert t1 == 1 and mine1[0].id == lid
+        _, t2, _ = TG.batch_leads(s, bid, scope="mine", owner_id=r2id)
+        assert t2 == 0
+        # الكل: كل الصفوف؛ ومع owner: صفوف الموظف فقط
+        _, t_all, _ = TG.batch_leads(s, bid, scope="all")
+        assert t_all == total_rows
+        allo, t_allo, _ = TG.batch_leads(s, bid, scope="all", owner_id=r1id)
+        assert t_allo == 1 and allo[0].id == lid
+        # العدّادات
+        cnt = TG.scope_counts(s, bid, r1id)
+        assert cnt == {"available": total_rows - 1, "mine": 1, "claimed": 1}
+        # الموظفون المستلِمون
+        owners = TG.claimed_owners(s, bid)
+        assert len(owners) == 1 and owners[0]["id"] == r1id and owners[0]["count"] == 1
+
+
+def test_tabs_http_available_mine_admin():
+    """عبر HTTP: المتاحة تُخفي المستلَم، عملائي تُظهره لصاحبه فقط، والمدير يراه في «الكل»."""
+    data = _make_xlsx(FILE1)
+    admin_c = TestClient(app)
+    otp_login(admin_c, ADMIN, "admin")
+    r = admin_c.post("/team-gift/upload", files={"file": ("leads.xlsx", data,
+                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                     follow_redirects=False)
+    bid = int(r.headers["location"].rsplit("/", 1)[1])
+    admin_c.post(f"/team-gift/{bid}/publish", follow_redirects=False)
+
+    rep1_c = TestClient(app)
+    otp_login(rep1_c, REP1, "staff")
+    rep2_c = TestClient(app)
+    otp_login(rep2_c, REP2, "staff")
+    with session_scope() as s:
+        lead = s.scalar(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid, TeamGiftLead.row_idx == 1))
+        lid, name = lead.id, lead.name
+        r1id = s.scalar(select(User.id).where(User.email == REP1))
+    rep1_c.post(f"/portal/team-gift/lead/{lid}/claim", follow_redirects=False)
+
+    # المتاحة: المستلَم مخفي
+    av = rep1_c.get(f"/portal/team-gift?bid={bid}&tab=available")
+    assert av.status_code == 200 and name not in av.text
+    # عملائي (rep1): يظهر
+    mine1 = rep1_c.get(f"/portal/team-gift?bid={bid}&tab=mine")
+    assert mine1.status_code == 200 and name in mine1.text
+    # عملائي (rep2): لا يظهر
+    mine2 = rep2_c.get(f"/portal/team-gift?bid={bid}&tab=mine")
+    assert mine2.status_code == 200 and name not in mine2.text
+    # الموظف لا يملك تبويب «الكل» — يُجبَر على المتاحة (المستلَم مخفي)
+    allrep = rep1_c.get(f"/portal/team-gift?bid={bid}&tab=all")
+    assert allrep.status_code == 200 and name not in allrep.text
+    # المدير في «الكل»: يرى المستلَم، ومع فلتر الموظف أيضًا
+    alladm = admin_c.get(f"/team-gift?bid={bid}&tab=all")
+    assert alladm.status_code == 200 and name in alladm.text
+    alladm_o = admin_c.get(f"/team-gift?bid={bid}&tab=all&owner={r1id}")
+    assert alladm_o.status_code == 200 and name in alladm_o.text

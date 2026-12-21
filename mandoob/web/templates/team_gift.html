@@ -39,8 +39,34 @@
   <div class="card stat"><div class="small muted">ببريد مؤسسي</div><div class="big">{{ c.get('with_email',0) }}</div></div>
 </div>
 
+{# ---------- تبويبات: المتاحة · عملائي · الكل (للمدير) ---------- #}
+{% set tab_qs = 'bid=' ~ batch.id ~ (('&q=' ~ q) if q else '') ~ (('&city=' ~ city) if city else '') ~ (('&sector=' ~ sector) if sector else '') %}
+<div class="tg-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px">
+  <a class="btn sm {{ '' if tab == 'available' else 'ghost' }}" href="{{ base }}?{{ tab_qs }}&tab=available">المتاحة <b>{{ counts.available }}</b></a>
+  <a class="btn sm {{ '' if tab == 'mine' else 'ghost' }}" href="{{ base }}?{{ tab_qs }}&tab=mine">عملائي من الهدايا <b>{{ counts.mine }}</b></a>
+  {% if is_admin_view %}<a class="btn sm {{ '' if tab == 'all' else 'ghost' }}" href="{{ base }}?{{ tab_qs }}&tab=all">الكل <b>{{ counts.available + counts.claimed }}</b></a>{% endif %}
+</div>
+<div class="small muted" style="margin:0 2px 8px">
+  {% if tab == 'available' %}العملاء الذين لم يستلمهم أحد — استلم قبل زميلك.
+  {% elif tab == 'mine' %}العملاء الذين استلمتهم أنت — تابعهم وسجّل النتيجة.
+  {% else %}كل عملاء الدفعة (مستلَمون وغير مستلَمين). استُلم {{ counts.claimed }} من {{ counts.available + counts.claimed }}.{% endif %}
+</div>
+
+{% if is_admin_view and tab == 'all' and owners %}
+<form method="get" action="{{ base }}" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:8px">
+  <input type="hidden" name="bid" value="{{ batch.id }}"><input type="hidden" name="tab" value="all">
+  <div class="field" style="margin:0"><label>حسب الموظف</label>
+    <select name="owner" onchange="this.form.submit()">
+      <option value="">كل الموظفين</option>
+      {% for o in owners %}<option value="{{ o.id }}" {{ 'selected' if owner == (o.id|string) }}>{{ o.name }} ({{ o.count }})</option>{% endfor %}
+    </select></div>
+  {% if owner %}<a class="btn ghost sm" href="{{ base }}?bid={{ batch.id }}&tab=all">مسح</a>{% endif %}
+</form>
+{% endif %}
+
 {# ---------- الأرشيف + البحث + الفلاتر ---------- #}
 <form method="get" action="{{ base }}" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+  <input type="hidden" name="tab" value="{{ tab }}">{% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
   {% if batches|length > 1 %}
   <div class="field" style="margin:0"><label>الدفعة</label>
     <select name="bid" onchange="this.form.submit()">
@@ -54,13 +80,17 @@
   <div class="field" style="margin:0"><label>القطاع</label>
     <select name="sector"><option value="">الكل</option>{% for sc in filters.sectors %}<option value="{{ sc }}" {{ 'selected' if sc == sector }}>{{ sc }}</option>{% endfor %}</select></div>
   <button class="btn ghost">تطبيق</button>
-  {% if q or city or sector %}<a class="btn ghost" href="{{ base }}?bid={{ batch.id }}">مسح</a>{% endif %}
+  {% if q or city or sector %}<a class="btn ghost" href="{{ base }}?bid={{ batch.id }}&tab={{ tab }}{{ ('&owner=' ~ owner) if owner else '' }}">مسح</a>{% endif %}
 </form>
 
 <div class="small muted" style="margin:6px 2px">عرض {{ leads|length }} من {{ total }} منشأة</div>
 
 {# ---------- بطاقات الفرص ---------- #}
-{% if not leads %}<div class="card"><p class="small muted">لا توجد نتائج مطابقة.</p></div>{% endif %}
+{% if not leads %}<div class="card"><p class="small muted">
+  {% if q or city or sector %}لا توجد نتائج مطابقة.
+  {% elif tab == 'available' %}لا يوجد عملاء متاحون الآن — استلمهم الفريق كلّهم. 🎉
+  {% elif tab == 'mine' %}لم تستلم أي عميل من هذه الدفعة بعد. افتح تبويب «المتاحة» واستلم عملاءك.
+  {% else %}لا توجد صفوف.{% endif %}</p></div>{% endif %}
 {% for l in leads %}
 {% set claim_url = ('/team-gift/' ~ batch.id ~ '/lead/' ~ l.id ~ '/claim') if is_admin_view else ('/portal/team-gift/lead/' ~ l.id ~ '/claim') %}
 {% set touch_url = ('/team-gift/' ~ batch.id ~ '/lead/' ~ l.id ~ '/touch') if is_admin_view else ('/portal/team-gift/lead/' ~ l.id ~ '/touch') %}
@@ -128,7 +158,7 @@
 {# ---------- ترقيم ---------- #}
 {% if pages > 1 %}
 <div class="pager" style="display:flex;gap:6px;justify-content:center;margin:12px 0">
-  {% set qs = 'bid=' ~ batch.id ~ (('&q=' ~ q) if q else '') ~ (('&city=' ~ city) if city else '') ~ (('&sector=' ~ sector) if sector else '') %}
+  {% set qs = 'bid=' ~ batch.id ~ '&tab=' ~ tab ~ (('&owner=' ~ owner) if owner else '') ~ (('&q=' ~ q) if q else '') ~ (('&city=' ~ city) if city else '') ~ (('&sector=' ~ sector) if sector else '') %}
   {% if page > 1 %}<a class="btn ghost sm" href="{{ base }}?{{ qs }}&page={{ page-1 }}">السابق</a>{% endif %}
   <span class="small muted" style="align-self:center">صفحة {{ page }} من {{ pages }}</span>
   {% if page < pages %}<a class="btn ghost sm" href="{{ base }}?{{ qs }}&page={{ page+1 }}">التالي</a>{% endif %}

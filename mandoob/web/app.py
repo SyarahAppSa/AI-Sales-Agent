@@ -5302,7 +5302,8 @@ def _portal_rows(s, u: User, q: str = "", page: int = 1, per: int | None = None)
 # ملف فرص مبيعات يومي ترفعه الإدارة مرة واحدة، فيراه كل الفريق مع «استلام العميل» وتسجيل التواصل.
 
 def _tg_view(request, s, user, *, base: str, is_admin: bool, bid: int = 0,
-             q: str = "", city: str = "", sector: str = "", page: int = 1):
+             q: str = "", city: str = "", sector: str = "", page: int = 1,
+             tab: str = "available", owner: str = ""):
     from .. import team_gift as TG
     from ..permissions import can
     batches = TG.list_batches(s, include_drafts=is_admin)
@@ -5315,14 +5316,32 @@ def _tg_view(request, s, user, *, base: str, is_admin: bool, bid: int = 0,
         batch = TG.latest_batch(s)
     if batch is None and is_admin:
         batch = s.scalar(select(TG.TeamGiftBatch).order_by(TG.TeamGiftBatch.id.desc()).limit(1))
+    # التبويبات: المتاحة (افتراضي) · عملائي · الكل/حسب الموظف (للمدير فقط)
+    if tab not in ("available", "mine", "all"):
+        tab = "available"
+    if tab == "all" and not is_admin:
+        tab = "available"
+    scope = tab
+    owner_id = None
+    if tab == "mine":
+        owner_id = user.id
+    elif tab == "all" and owner and owner.isdigit():
+        owner_id = int(owner)
     leads, total, filters = ([], 0, {"cities": [], "sectors": []})
+    counts = {"available": 0, "mine": 0, "claimed": 0}
+    owners = []
     if batch is not None:
-        leads, total, filters = TG.batch_leads(s, batch.id, q=q, city=city, sector=sector, page=page)
+        leads, total, filters = TG.batch_leads(s, batch.id, q=q, city=city, sector=sector,
+                                               scope=scope, owner_id=owner_id, page=page)
+        counts = TG.scope_counts(s, batch.id, user.id)
+        if is_admin:
+            owners = TG.claimed_owners(s, batch.id)
     per = 60
     pages = max(1, (total + per - 1) // per)
     return render(request, "team_gift.html", user, s, base=base, is_admin_view=is_admin,
                   batch=batch, batches=batches, leads=leads, total=total,
                   filters=filters, q=q, city=city, sector=sector, page=max(1, page), pages=pages,
+                  tab=tab, owner=owner, counts=counts, owners=owners,
                   touch_status=TG.TOUCH_STATUS, can_claim=(can(user, "update_status") or _is_admin(user)))
 
 
@@ -5366,8 +5385,10 @@ def _is_admin(user) -> bool:
 # -------- بوابة الإدارة: الرفع والمعاينة والنشر
 @app.get("/team-gift", response_class=HTMLResponse)
 def team_gift_admin(request: Request, bid: int = 0, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                    tab: str = "available", owner: str = "",
                     user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
-    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city, sector=sector, page=page)
+    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city,
+                    sector=sector, page=page, tab=tab, owner=owner)
 
 
 @app.get("/team-gift/upload", response_class=HTMLResponse)
@@ -5408,8 +5429,10 @@ async def team_gift_upload(request: Request, file: UploadFile = File(...),
 
 @app.get("/team-gift/{bid}", response_class=HTMLResponse)
 def team_gift_batch(bid: int, request: Request, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                    tab: str = "available", owner: str = "",
                     user: User = Depends(require_manager), s=Depends(get_db, scope="function")):
-    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city, sector=sector, page=page)
+    return _tg_view(request, s, user, base="/team-gift", is_admin=True, bid=bid, q=q, city=city,
+                    sector=sector, page=page, tab=tab, owner=owner)
 
 
 @app.post("/team-gift/{bid}/publish")
@@ -5444,8 +5467,10 @@ def team_gift_touch(bid: int, lead_id: int, request: Request, status: str = Form
 # -------- بوابة الموظفين: المشاهدة والاستلام وتسجيل التواصل
 @app.get("/portal/team-gift", response_class=HTMLResponse)
 def portal_team_gift(request: Request, bid: int = 0, q: str = "", city: str = "", sector: str = "", page: int = 1,
+                     tab: str = "available", owner: str = "",
                      user: User = Depends(staff_user), s=Depends(get_db, scope="function")):
-    return _tg_view(request, s, user, base="/portal/team-gift", is_admin=False, bid=bid, q=q, city=city, sector=sector, page=page)
+    return _tg_view(request, s, user, base="/portal/team-gift", is_admin=False, bid=bid, q=q, city=city,
+                    sector=sector, page=page, tab=tab, owner=owner)
 
 
 @app.post("/portal/team-gift/lead/{lead_id}/claim")
