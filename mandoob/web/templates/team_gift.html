@@ -52,16 +52,32 @@
   {% else %}كل عملاء الدفعة (مستلَمون وغير مستلَمين). استُلم {{ counts.claimed }} من {{ counts.available + counts.claimed }}.{% endif %}
 </div>
 
-{% if is_admin_view and tab == 'all' and owners %}
-<form method="get" action="{{ base }}" class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:8px">
-  <input type="hidden" name="bid" value="{{ batch.id }}"><input type="hidden" name="tab" value="all">
-  <div class="field" style="margin:0"><label>حسب الموظف</label>
-    <select name="owner" onchange="this.form.submit()">
-      <option value="">كل الموظفين</option>
-      {% for o in owners %}<option value="{{ o.id }}" {{ 'selected' if owner == (o.id|string) }}>{{ o.name }} ({{ o.count }})</option>{% endfor %}
-    </select></div>
-  {% if owner %}<a class="btn ghost sm" href="{{ base }}?bid={{ batch.id }}&tab=all">مسح</a>{% endif %}
-</form>
+{% if is_admin_view and tab == 'all' and breakdown %}
+<div class="card" style="overflow-x:auto;margin-bottom:8px">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
+    <b>ملخّص الموظفين — ماذا استلم كلٌّ منهم</b>
+    {% if owner %}<a class="btn ghost sm" href="{{ base }}?bid={{ batch.id }}&tab=all">عرض الكل</a>{% endif %}
+  </div>
+  <table class="tbl" style="width:100%;border-collapse:collapse;font-size:13px">
+    <thead><tr style="text-align:center">
+      <th style="text-align:right">الموظف</th><th>استلم</th><th>طلب عرضًا</th>
+      <th>تم التواصل</th><th>لم يرد</th><th>لم يُتابَع بعد</th>
+    </tr></thead>
+    <tbody>
+    {% for o in breakdown %}
+      <tr style="text-align:center;{{ 'background:var(--brand-soft,#eef)' if owner == (o.id|string) }}">
+        <td style="text-align:right"><a href="{{ base }}?bid={{ batch.id }}&tab=all&owner={{ o.id }}"><b>{{ o.name }}</b></a></td>
+        <td><b>{{ o.claimed }}</b></td>
+        <td style="color:var(--ok)">{{ o.requested_offer }}</td>
+        <td>{{ o.contacted }}</td>
+        <td>{{ o.no_answer }}</td>
+        <td style="color:var(--warn)">{{ o.pending }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <div class="small muted" style="margin-top:6px">اضغط اسم الموظف لعرض عملائه ونتيجة كل عميل أسفل الجدول.</div>
+</div>
 {% endif %}
 
 {# ---------- الأرشيف + البحث + الفلاتر ---------- #}

@@ -15,7 +15,7 @@ import io
 import re
 from datetime import date, datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 
 from .models import (Company, Contact, Notification, TeamGiftBatch, TeamGiftLead, User)
 from .normalize import normalize_arabic, normalize_name, normalize_phone
@@ -582,3 +582,21 @@ def claimed_owners(s, batch_id: int) -> list[dict]:
         .group_by(TeamGiftLead.claimed_by_id, TeamGiftLead.claimed_by_name)
         .order_by(func.count().desc())).all()
     return [{"id": r[0], "name": r[1], "count": r[2]} for r in rows]
+
+
+def owner_breakdown(s, batch_id: int) -> list[dict]:
+    """ملخّص لكل موظف: كم استلم، وتوزيع نتائج التواصل (طلب عرضًا/تم التواصل/لم يرد/لم يُتابَع بعد)."""
+    cs = TeamGiftLead.contact_status
+    def _sum(cond):
+        return func.sum(case((cond, 1), else_=0))
+    rows = s.execute(
+        select(
+            TeamGiftLead.claimed_by_id, TeamGiftLead.claimed_by_name, func.count(),
+            _sum(cs == "requested_offer"), _sum(cs == "contacted"), _sum(cs == "no_answer"),
+            _sum((cs.is_(None)) | (cs == "")),
+        ).where(TeamGiftLead.batch_id == batch_id, TeamGiftLead.claimed_by_id.isnot(None))
+        .group_by(TeamGiftLead.claimed_by_id, TeamGiftLead.claimed_by_name)
+        .order_by(func.count().desc())).all()
+    return [{"id": r[0], "name": r[1], "claimed": r[2],
+             "requested_offer": int(r[3] or 0), "contacted": int(r[4] or 0),
+             "no_answer": int(r[5] or 0), "pending": int(r[6] or 0)} for r in rows]

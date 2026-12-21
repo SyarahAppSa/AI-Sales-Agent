@@ -459,3 +459,32 @@ def test_tabs_http_available_mine_admin():
     assert alladm.status_code == 200 and name in alladm.text
     alladm_o = admin_c.get(f"/team-gift?bid={bid}&tab=all&owner={r1id}")
     assert alladm_o.status_code == 200 and name in alladm_o.text
+
+
+def test_owner_breakdown_counts_results_per_employee():
+    """ملخّص الموظفين: عدد المستلَم وتوزيع النتائج لكل موظف، ويظهر الجدول في «الكل» بالمدير."""
+    from datetime import datetime
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1, r2 = _user(s, REP1), _user(s, REP2)
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "bd.xlsx")
+        TG.publish(s, batch, admin)
+        bid, r1id, r2id = batch.id, r1.id, r2.id
+        leads = {l.row_idx: l for l in s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid))}
+        # r1: يستلم صفّين — واحد «طلب عرضًا» وواحد بلا متابعة
+        TG.claim(s, leads[0], r1)
+        TG.touch(s, leads[0], r1, "requested_offer", "طلب عرض أسطول", None)
+        TG.claim(s, leads[1], r1)
+        # r2: يستلم صفًّا ويسجّل «لم يرد»
+        TG.claim(s, leads[2], r2)
+        TG.touch(s, leads[2], r2, "no_answer", "", None)
+        s.flush()  # تثبيت تغييرات touch قبل الاستعلام التجميعي (الجلسة autoflush=False)
+        bd = {o["id"]: o for o in TG.owner_breakdown(s, bid)}
+        assert bd[r1id]["claimed"] == 2 and bd[r1id]["requested_offer"] == 1 and bd[r1id]["pending"] == 1
+        assert bd[r2id]["claimed"] == 1 and bd[r2id]["no_answer"] == 1 and bd[r2id]["pending"] == 0
+
+    # الجدول يظهر في تبويب «الكل» للمدير مع أسماء الموظفين
+    admin_c = TestClient(app)
+    otp_login(admin_c, ADMIN, "admin")
+    r = admin_c.get(f"/team-gift?bid={bid}&tab=all")
+    assert r.status_code == 200 and "ملخّص الموظفين" in r.text and "gift.rep1" in r.text
