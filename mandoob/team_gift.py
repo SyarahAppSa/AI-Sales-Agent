@@ -527,9 +527,22 @@ def list_batches(s, include_drafts: bool = False):
 
 
 def batch_leads(s, batch_id: int, *, q: str = "", city: str = "", sector: str = "",
+                scope: str = "available", owner_id: int | None = None,
                 page: int = 1, per: int = 60) -> tuple[list[TeamGiftLead], int, dict]:
-    """صفوف الدفعة مع بحث/فلاتر + ترقيم + قيم الفلاتر المتاحة."""
+    """صفوف الدفعة مع بحث/فلاتر + ترقيم + قيم الفلاتر المتاحة.
+
+    scope:
+      available = لم يستلمها أحد (لوحة السحب — الافتراضي)
+      mine      = استلمها هذا الموظف (owner_id)
+      all       = كل الصفوف (عرض المدير)؛ مع owner_id = صفوف موظف محدد
+    """
     base = select(TeamGiftLead).where(TeamGiftLead.batch_id == batch_id)
+    if scope == "available":
+        base = base.where(TeamGiftLead.claimed_by_id.is_(None))
+    elif scope == "mine":
+        base = base.where(TeamGiftLead.claimed_by_id == owner_id)
+    elif scope == "all" and owner_id:
+        base = base.where(TeamGiftLead.claimed_by_id == owner_id)
     if q:
         like = f"%{q.strip()}%"
         base = base.where(TeamGiftLead.name.ilike(like))
@@ -539,9 +552,33 @@ def batch_leads(s, batch_id: int, *, q: str = "", city: str = "", sector: str = 
         base = base.where(TeamGiftLead.sector == sector)
     total = s.scalar(select(func.count()).select_from(base.subquery())) or 0
     page = max(1, page)
-    rows = list(s.scalars(base.order_by(TeamGiftLead.row_idx).offset((page - 1) * per).limit(per)))
+    # المتاحة بترتيب الملف؛ المستلَمة بالأحدث استلامًا أولًا
+    order = TeamGiftLead.row_idx if scope == "available" else TeamGiftLead.claimed_at.desc()
+    rows = list(s.scalars(base.order_by(order).offset((page - 1) * per).limit(per)))
     cities = [c for (c,) in s.execute(select(TeamGiftLead.city).where(
         TeamGiftLead.batch_id == batch_id, TeamGiftLead.city != "").distinct().order_by(TeamGiftLead.city))]
     sectors = [c for (c,) in s.execute(select(TeamGiftLead.sector).where(
         TeamGiftLead.batch_id == batch_id, TeamGiftLead.sector != "").distinct().order_by(TeamGiftLead.sector))]
     return rows, total, {"cities": cities, "sectors": sectors}
+
+
+def scope_counts(s, batch_id: int, user_id: int | None) -> dict:
+    """عدّادات التبويبات: متاح (لم يُستلَم) · استلمتُ (owner) · مستلَم إجمالًا."""
+    def cnt(*conds):
+        q = select(func.count()).select_from(TeamGiftLead).where(TeamGiftLead.batch_id == batch_id, *conds)
+        return s.scalar(q) or 0
+    return {
+        "available": cnt(TeamGiftLead.claimed_by_id.is_(None)),
+        "mine": cnt(TeamGiftLead.claimed_by_id == user_id) if user_id else 0,
+        "claimed": cnt(TeamGiftLead.claimed_by_id.isnot(None)),
+    }
+
+
+def claimed_owners(s, batch_id: int) -> list[dict]:
+    """الموظفون الذين استلموا من هذه الدفعة مع عدد ما استلموه (لفلتر المدير)."""
+    rows = s.execute(
+        select(TeamGiftLead.claimed_by_id, TeamGiftLead.claimed_by_name, func.count())
+        .where(TeamGiftLead.batch_id == batch_id, TeamGiftLead.claimed_by_id.isnot(None))
+        .group_by(TeamGiftLead.claimed_by_id, TeamGiftLead.claimed_by_name)
+        .order_by(func.count().desc())).all()
+    return [{"id": r[0], "name": r[1], "count": r[2]} for r in rows]
