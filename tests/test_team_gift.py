@@ -118,12 +118,14 @@ def teardown_module():
         if bids:
             s.execute(delete(TeamGiftLead).where(TeamGiftLead.batch_id.in_(bids)))
             s.execute(delete(TeamGiftBatch).where(TeamGiftBatch.id.in_(bids)))
+        # نحذف الإشعارات أولًا: بعضها يشير إلى company_id (مثل إشعار إرجاع عميل الهدية)
+        if _uids:
+            s.execute(delete(Notification).where(Notification.user_id.in_(_uids)))
         if _cids:
+            s.execute(delete(Notification).where(Notification.company_id.in_(_cids)))
             s.execute(delete(Activity).where(Activity.company_id.in_(_cids)))
             s.execute(delete(Contact).where(Contact.company_id.in_(_cids)))
             s.execute(delete(Company).where(Company.id.in_(_cids)))
-        if _uids:
-            s.execute(delete(Notification).where(Notification.user_id.in_(_uids)))
         # لا نحذف المستخدمين: جداول الدخول (LoginCode/LoginSession/AuditLog) تشير إليهم؛ يُعاد استخدامهم بالبريد.
 
 
@@ -488,3 +490,39 @@ def test_owner_breakdown_counts_results_per_employee():
     otp_login(admin_c, ADMIN, "admin")
     r = admin_c.get(f"/team-gift?bid={bid}&tab=all")
     assert r.status_code == 200 and "ملخّص الموظفين" in r.text and "gift.rep1" in r.text
+
+
+def test_release_stale_claims_returns_untouched_after_days():
+    """إرجاع المستلَم بلا تواصل منذ >3 أيام للمتاح؛ دون المساس بالمتابَع أو الحديث."""
+    from datetime import timedelta
+    from mandoob.timeutil import now_utc
+    with session_scope() as s:
+        admin = s.scalar(select(User).where(User.email == ADMIN))
+        r1 = _user(s, REP1)
+        batch, _ = TG.get_or_create_batch(s, admin, _make_xlsx(FILE1), "stale.xlsx")
+        TG.publish(s, batch, admin)
+        bid, r1id = batch.id, r1.id
+        leads = {l.row_idx: l for l in s.scalars(select(TeamGiftLead).where(TeamGiftLead.batch_id == bid))}
+        old = now_utc() - timedelta(days=4)
+        recent = now_utc() - timedelta(days=1)
+        # 0: مستلَم قديم بلا تواصل → يُحرَّر
+        TG.claim(s, leads[0], r1); leads[0].claimed_at = old
+        # 1: مستلَم قديم لكن سُجّل له تواصل → يبقى
+        TG.claim(s, leads[1], r1); leads[1].claimed_at = old
+        TG.touch(s, leads[1], r1, "contacted", "رد وطلب مهلة", None)
+        # 2: مستلَم حديث بلا تواصل → يبقى
+        TG.claim(s, leads[2], r1); leads[2].claimed_at = recent
+        lid0, lid1, lid2 = leads[0].id, leads[1].id, leads[2].id
+        s.flush()
+
+        released = TG.release_stale_claims(s, days=3)
+        s.flush()
+        assert [r["lead_id"] for r in released] == [lid0]
+        assert released[0]["former_owner_id"] == r1id
+        assert s.get(TeamGiftLead, lid0).claimed_by_id is None       # عاد للمتاح
+        assert s.get(TeamGiftLead, lid1).claimed_by_id == r1id       # المتابَع ثابت
+        assert s.get(TeamGiftLead, lid2).claimed_by_id == r1id       # الحديث ثابت
+        # إشعار للموظف السابق
+        note = s.scalar(select(Notification).where(Notification.user_id == r1id,
+                        Notification.title == "أُعيد عميل هدية للمتاح"))
+        assert note is not None

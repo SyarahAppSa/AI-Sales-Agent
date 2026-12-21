@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import case, func, select, update
 
@@ -600,3 +600,35 @@ def owner_breakdown(s, batch_id: int) -> list[dict]:
     return [{"id": r[0], "name": r[1], "claimed": r[2],
              "requested_offer": int(r[3] or 0), "contacted": int(r[4] or 0),
              "no_answer": int(r[5] or 0), "pending": int(r[6] or 0)} for r in rows]
+
+
+RELEASE_DAYS = 3  # إرجاع عميل الهدية المستلَم بلا أي تواصل للمتاح بعد هذه المدة
+
+
+def release_stale_claims(s, days: int = RELEASE_DAYS, notify: bool = True) -> list[dict]:
+    """يُرجع للمتاحة كل عميل مُستلَم منذ أكثر من `days` يومًا بلا أي تواصل مسجَّل.
+
+    لا يمسّ من سُجّل له أي نتيجة تواصل (contact_status). يُشعِر الموظف السابق اختياريًا.
+    يعيد قائمة بما حُرّر: {lead_id, name, former_owner_id, former_owner_name}.
+    """
+    cutoff = now_utc() - timedelta(days=days)
+    stale = list(s.scalars(
+        select(TeamGiftLead).where(
+            TeamGiftLead.claimed_by_id.isnot(None),
+            (TeamGiftLead.contact_status.is_(None)) | (TeamGiftLead.contact_status == ""),
+            TeamGiftLead.claimed_at.isnot(None),
+            TeamGiftLead.claimed_at <= cutoff)))
+    released = []
+    for lead in stale:
+        info = {"lead_id": lead.id, "name": lead.name,
+                "former_owner_id": lead.claimed_by_id, "former_owner_name": lead.claimed_by_name}
+        if notify and lead.claimed_by_id:
+            s.add(Notification(user_id=lead.claimed_by_id, company_id=lead.company_id,
+                               title="أُعيد عميل هدية للمتاح",
+                               body=(f"«{lead.name}» أُعيد إلى العملاء المتاحين لعدم تسجيل أي تواصل خلال {days} أيام. "
+                                     "يمكنك استلامه من جديد إن أردت.")[:800]))
+        lead.claimed_by_id = None
+        lead.claimed_by_name = ""
+        lead.claimed_at = None
+        released.append(info)
+    return released
