@@ -28,7 +28,9 @@ KEY = os.environ.get("MANDOOB_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_A
 DAILY_AI = int(os.environ.get("DAILY_AI_LIMIT", "500"))
 client = anthropic.AsyncAnthropic(api_key=KEY, timeout=15, max_retries=1) if KEY else None
 
-VOICES = {v["id"]: v["name"] for v in json.loads((HERE / "voices.json").read_text(encoding="utf-8"))}
+# لا يظهر صوت إلا إذا اكتملت ملفاته
+VOICES = {v["id"]: v["name"] for v in json.loads((HERE / "voices.json").read_text(encoding="utf-8"))
+          if len(list((HERE / "static" / "audio" / v["id"]).glob("*.mp3"))) >= len(BANK["items"]) + len(BANK["system"])}
 DARIJAT_KEY = os.environ.get("DARIJAT_API_KEY", "").strip()
 if DARIJAT_KEY == "PASTE_KEY_HERE":  # قيمة مؤقتة في Render حتى يوضع المفتاح
     DARIJAT_KEY = ""
