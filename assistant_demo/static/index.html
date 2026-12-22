@@ -94,7 +94,7 @@ const reader=(text,end)=>{if(!window.speechSynthesis)return end();const u=new Sp
 let voice='turki';
 function say(text,file){stopAudio();return new Promise(done=>{let fin=false;const end=()=>{if(fin)return;fin=true;if(playing===end)playing=null;done()};playing=end;
  if(!file)return reader(text,end);const fall=()=>{if(playing!==end||fin)return;audio.onended=audio.onerror=null;reader(text,end)};
- audio.src=file.startsWith('~')?'/api/speak/'+file.slice(1)+'?v='+voice:'/static/audio/'+voice+'/'+file+'.mp3';audio.onended=end;audio.onerror=fall;audio.play().catch(fall)})}
+ audio.src=file.startsWith('~')?'/api/speak/'+file.slice(1)+'?v='+voice:'/static/audio/'+voice+'/'+file+'.mp3?'+B.rev;audio.onended=end;audio.onerror=fall;audio.play().catch(fall)})}
 /* ---- التعرف على الكلام */
 function hear(cb,fail){if(!SR)return fail('no');const r=rec=new SR();r.lang='ar-SA';r.interimResults=false;let got=false,err='';r.onresult=e=>{got=true;cb(e.results[0][0].transcript)};r.onerror=e=>{err=e.error};r.onend=()=>{if(rec===r)rec=null;if(!got)fail(err||'none')};try{r.start()}catch(e){rec=null;fail('start')}}
 function stopHear(){if(rec){const r=rec;rec=null;r.onresult=r.onend=r.onerror=null;r.abort()}}

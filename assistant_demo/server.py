@@ -2,6 +2,7 @@
 
 بدون مفتاح، أو عند تعذر الخدمة أو تجاوز الحد، يعمل بمطابقة نصية محلية. لا تُحفظ المحادثات ولا بيانات الزوار.
 """
+import hashlib
 import json
 import logging
 import os
@@ -29,6 +30,7 @@ DAILY_AI = int(os.environ.get("DAILY_AI_LIMIT", "500"))
 client = anthropic.AsyncAnthropic(api_key=KEY, timeout=15, max_retries=1) if KEY else None
 
 # لا يظهر صوت إلا إذا اكتملت ملفاته
+REV = hashlib.sha256((HERE / "bank.json").read_bytes()).hexdigest()[:8]  # يكسر ذاكرة المتصفح عند تغير الصوت
 VOICES = {v["id"]: v["name"] for v in json.loads((HERE / "voices.json").read_text(encoding="utf-8"))
           if len(list((HERE / "static" / "audio" / v["id"]).glob("*.mp3"))) >= len(BANK["items"]) + len(BANK["system"])}
 DARIJAT_KEY = os.environ.get("DARIJAT_API_KEY", "").strip()
@@ -207,7 +209,7 @@ async def speak(token: str, v: str):
 
 @app.get("/api/bank")
 def bank():
-    return {"categories": BANK["categories"], "voices": [{"id": k, "name": n} for k, n in VOICES.items()], "greet": SYSTEM_LINES["greet"]["a"], "again": SYSTEM_LINES["again"]["a"],
+    return {"rev": REV, "categories": BANK["categories"], "voices": [{"id": k, "name": n} for k, n in VOICES.items()], "greet": SYSTEM_LINES["greet"]["a"], "again": SYSTEM_LINES["again"]["a"],
             "items": [{k: x[k] for k in ("id", "cat", "q", "a", "next")} for x in BANK["items"]]}
 
 
