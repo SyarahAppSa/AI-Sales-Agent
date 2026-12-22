@@ -21,6 +21,7 @@ h1,h2,h3{line-height:1.4;margin:0;text-wrap:balance}.entry h2{font-size:26px}
 .note{background:var(--soft);border-radius:16px;padding:16px 18px;margin:18px 0 28px;font-size:14px}.note b{display:block}.note span{color:var(--muted)}
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:50px;border-radius:14px;font-weight:600;margin-top:12px;padding:8px 18px}
 .solid{background:var(--brand);color:#fff}.solid:hover{background:#573c88}.out{border:1.5px solid var(--brand);color:var(--brand)}.out:hover{background:var(--soft)}
+.vs{margin-top:14px}.vs b{font-size:14px}.vs div{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}.vs button{border:1px solid var(--pale);border-radius:12px;min-height:44px;font-weight:600;font-size:15px}.vs button:hover{background:var(--soft)}.vs [aria-pressed=true]{background:var(--soft);border:2px solid var(--brand);color:var(--brand)}
 .hero{background:var(--deep);color:#fff;border-radius:24px;padding:52px 44px}
 .hero h1{font-size:clamp(28px,3.6vw,42px)}.hero>p{color:#DDD3EC;max-width:52ch;margin:14px 0 30px;font-size:17px}
 .hero h3{font-size:16px;margin-bottom:12px}.chips{display:flex;flex-wrap:wrap;gap:8px}
@@ -69,7 +70,7 @@ body.live{height:100dvh}body.live footer{display:none}
 <main>
 <section class="stage" id="entry"><div class="entry">
  <div><h2>كيف أقدر أساعدك؟</h2><div class="note"><b>هذه نسخة تجريبية للمساعد الذكي</b><span>الهدف منها استعراض طريقة التفاعل والإجابة. للطلبات الفعلية تواصل على <bdi>800 303 0305</bdi>.</span></div>
- <h2>كيف تفضل إجراء التجربة؟</h2><button class="btn solid" data-go="chat"><svg><use href="#chat"/></svg>محادثة جديدة</button><button class="btn out" data-go="call"><svg><use href="#phone"/></svg>مكالمة جديدة</button></div>
+ <h2>كيف تفضل إجراء التجربة؟</h2><div class="vs" role="group" aria-label="صوت المساعد"><b>صوت المساعد</b><div id="vs"></div></div><button class="btn solid" data-go="chat"><svg><use href="#chat"/></svg>محادثة جديدة</button><button class="btn out" data-go="call"><svg><use href="#phone"/></svg>مكالمة جديدة</button></div>
  <div class="hero"><h1>مساعدك الذكي لإدارة وقود أسطولك</h1><p>اسأل عن الباقات والشريحة الذكية والمحطات والتقارير، ويوصلك الجواب خلال ثوانٍ نصًا أو صوتًا.</p><h3>أكثر الأسئلة شيوعًا</h3><div class="chips" id="hot"></div></div>
 </div></section>
 <section class="stage" id="talk" hidden><div class="top"><b>مساعد سيارة آب</b><button class="ib" id="close" aria-label="إنهاء والعودة للرئيسية"><svg><use href="#x"/></svg></button></div>
@@ -89,9 +90,11 @@ const SR=window.SpeechRecognition||window.webkitSpeechRecognition,audio=new Audi
 let B={items:[],categories:[]},Q={},hist=[],mode=null,sess=0,muted=false,timer,rec=null,playing=null,pend=null,busy=false,quiet=0;
 /* ---- الصوت: ملف معتمد من البنك، وإلا قراءة المتصفح للردود المركّبة */
 function stopAudio(){audio.onended=audio.onerror=null;audio.pause();if(window.speechSynthesis)speechSynthesis.cancel();const p=playing;playing=null;if(p)p()}
+const reader=(text,end)=>{if(!window.speechSynthesis)return end();const u=new SpeechSynthesisUtterance(text);u.lang='ar-SA';const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('ar'));if(v)u.voice=v;u.onend=u.onerror=end;speechSynthesis.speak(u);setTimeout(end,3000+text.length*110)};
+let voice='turki';
 function say(text,file){stopAudio();return new Promise(done=>{let fin=false;const end=()=>{if(fin)return;fin=true;if(playing===end)playing=null;done()};playing=end;
- if(file){audio.src='/static/audio/'+file+'.mp3';audio.onended=end;audio.onerror=end;audio.play().catch(end)}
- else if(window.speechSynthesis){const u=new SpeechSynthesisUtterance(text);u.lang='ar-SA';const v=speechSynthesis.getVoices().find(v=>v.lang.startsWith('ar'));if(v)u.voice=v;u.onend=u.onerror=end;speechSynthesis.speak(u);setTimeout(end,3000+text.length*110)}else end()})}
+ if(!file)return reader(text,end);const fall=()=>{if(playing!==end||fin)return;audio.onended=audio.onerror=null;reader(text,end)};
+ audio.src=file.startsWith('~')?'/api/speak/'+file.slice(1)+'?v='+voice:'/static/audio/'+voice+'/'+file+'.mp3';audio.onended=end;audio.onerror=fall;audio.play().catch(fall)})}
 /* ---- التعرف على الكلام */
 function hear(cb,fail){if(!SR)return fail('no');const r=rec=new SR();r.lang='ar-SA';r.interimResults=false;let got=false,err='';r.onresult=e=>{got=true;cb(e.results[0][0].transcript)};r.onerror=e=>{err=e.error};r.onend=()=>{if(rec===r)rec=null;if(!got)fail(err||'none')};try{r.start()}catch(e){rec=null;fail('start')}}
 function stopHear(){if(rec){const r=rec;rec=null;r.onresult=r.onend=r.onerror=null;r.abort()}}
@@ -109,7 +112,7 @@ function theirs(t,file,next){document.querySelectorAll('.sug').forEach(s=>s.remo
 async function ask(t){t=t.trim();if(!t||busy)return;busy=true;const my=sess;stopHear();stopAudio();mine(t);if(mode==='call')state('thinking');
  const w=el('div','ai'),p=el('p','dots');p.append(el('i'),el('i'),el('i'));w.append(p);$('log').append(w);down();let r;
  try{const x=await fetch('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t.slice(0,400),history:hist.slice(-6)})});r=await x.json();if(!x.ok)r={text:r.error||'تعذر الرد، حاول مرة ثانية.',next:[]}}catch{r={text:'تعذر الاتصال. تأكد من الإنترنت وحاول مرة ثانية.',next:[]}}
- if(my!==sess)return;w.remove();busy=false;hist.push({role:'user',text:t.slice(0,400)},{role:'assistant',text:r.text.slice(0,900)});theirs(r.text,r.audio,r.next);
+ if(my!==sess)return;w.remove();busy=false;if(r.speak)r.audio='~'+r.speak;hist.push({role:'user',text:t.slice(0,400)},{role:'assistant',text:r.text.slice(0,900)});theirs(r.text,r.audio,r.next);
  if(mode==='call'){state('speaking');await say(r.text,r.audio);if(my!==sess||busy)return;if(r.end)return leave('entry');listen()}}
 /* ---- المكالمة */
 const ST={speaking:'يتحدث الآن، اضغط الدائرة للمقاطعة',listening:'يستمع إليك...',thinking:'يفكر...',muted:'الميكروفون مكتوم',idle:'اضغط الدائرة وتكلم',type:'المتصفح لا يدعم التعرف على الكلام، اكتب سؤالك وسأرد بالصوت',denied:'الميكروفون غير مسموح. اسمح به من إعدادات المتصفح أو اكتب سؤالك'};
@@ -138,5 +141,6 @@ if(!SR)$('mic').hidden=true;$('mic').onclick=()=>{if(rec){rec.stop();return}cons
 const N=t=>t.replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
 function list(){const f=N($('find').value.trim());$('list').replaceChildren();let n=0;for(const c of B.categories){const xs=B.items.filter(x=>x.cat===c.id&&N(x.q+x.a).includes(f));if(!xs.length)continue;$('list').append(el('h3','',c.title));for(const x of xs){n++;const d=el('details'),a=el('div','acts');d.append(el('summary','',x.q),el('p','',x.a));const b=el('button','ib');b.setAttribute('aria-label','تشغيل الصوت');b.append(ic('play'));b.onclick=async()=>{if(b.classList.contains('on'))return stopAudio();const p=say(x.a,x.id);b.classList.add('on');b.replaceChildren(ic('stop'));await p;b.classList.remove('on');b.replaceChildren(ic('play'))};a.append(b);d.append(a);$('list').append(d)}}if(!n)$('list').append(el('p','','لا توجد نتيجة. جرّب كلمة أخرى أو اسأل المساعد مباشرة.'))}
 $('find').oninput=list;view('entry');
-fetch('/api/bank').then(r=>r.json()).then(b=>{B=b;for(const x of b.items)Q[x.id]=x;$('cnt').textContent=`${b.items.length} سؤالًا بإجاباتها المكتوبة والمسموعة.`;for(const [i,t] of[['price_all','أسعار الباقات'],['chip_what','الشريحة الذكية'],['stations_near','أقرب محطة'],['limits','حدود الاستهلاك'],['wallet_charge','شحن المحفظة'],['invoice','الفواتير'],['reports','التقارير'],['services_all','الغسيل والصيانة']]){const x=el('button','',t);x.onclick=()=>gate('chat',Q[i].q);$('hot').append(x)}list()});
+fetch('/api/bank').then(r=>r.json()).then(b=>{B=b;for(const x of b.items)Q[x.id]=x;try{voice=localStorage.getItem('syarah_demo_voice')||voice}catch{}if(!b.voices.some(v=>v.id===voice))voice=b.voices[0].id;
+const mark=()=>[...$('vs').children].forEach(x=>x.setAttribute('aria-pressed',x.dataset.id===voice));for(const v of b.voices){const x=el('button','',v.name);x.dataset.id=v.id;x.onclick=()=>{voice=v.id;try{localStorage.setItem('syarah_demo_voice',v.id)}catch{}mark();say('','sys_hello')};$('vs').append(x)}mark();$('cnt').textContent=`${b.items.length} سؤالًا بإجاباتها المكتوبة والمسموعة.`;for(const [i,t] of[['price_all','أسعار الباقات'],['chip_what','الشريحة الذكية'],['stations_near','أقرب محطة'],['limits','حدود الاستهلاك'],['wallet_charge','شحن المحفظة'],['invoice','الفواتير'],['reports','التقارير'],['services_all','الغسيل والصيانة']]){const x=el('button','',t);x.onclick=()=>gate('chat',Q[i].q);$('hot').append(x)}list()});
 </script></body></html>

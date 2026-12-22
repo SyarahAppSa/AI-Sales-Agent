@@ -6,13 +6,15 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from pathlib import Path
 
 import anthropic
+import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -25,6 +27,13 @@ MODEL = os.environ.get("AI_MODEL") or "claude-opus-5-5"
 KEY = os.environ.get("MANDOOB_ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
 DAILY_AI = int(os.environ.get("DAILY_AI_LIMIT", "500"))
 client = anthropic.AsyncAnthropic(api_key=KEY, timeout=15, max_retries=1) if KEY else None
+
+VOICES = {v["id"]: v["name"] for v in json.loads((HERE / "voices.json").read_text(encoding="utf-8"))}
+DARIJAT_KEY = os.environ.get("DARIJAT_API_KEY")
+DARIJAT = "https://tts.darijat.com"
+# نصوص الردود المركّبة التي كتبها الخادم نفسه: لا يُنطق غيرها حتى لا يصبح المسار مولّد صوت مفتوحًا
+SPOKEN: OrderedDict[str, str] = OrderedDict()
+CLIPS: OrderedDict[tuple, bytes] = OrderedDict()
 
 KINDS = ["bank", "compose", "hello", "thanks", "bye", "bot", "unknown"]
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["kind", "id", "text"],
@@ -73,7 +82,13 @@ def out(kind, id=None, text=None, engine="bank"):
         x = ITEMS[id]
         return {"text": x["a"], "audio": id, "next": x["next"], "id": id, "engine": engine}
     if kind == "compose":
-        return {"text": text, "audio": None, "next": ITEMS[id]["next"] if id in ITEMS else [], "id": None, "engine": engine}
+        speak = None
+        if DARIJAT_KEY:
+            speak = secrets.token_urlsafe(12)
+            SPOKEN[speak] = text[:600]
+            while len(SPOKEN) > 300:
+                SPOKEN.popitem(last=False)
+        return {"text": text, "audio": None, "speak": speak, "next": ITEMS[id]["next"] if id in ITEMS else [], "id": None, "engine": engine}
     nxt = [] if kind == "bye" else ["contact", "demo"] if kind == "unknown" else ["what", "price_all", "chip_what"]
     return {"text": SYSTEM_LINES[kind]["a"], "audio": f"sys_{kind}", "next": nxt, "id": None, "engine": engine,
             "end": kind == "bye"}
@@ -161,15 +176,40 @@ async def ask(body: Ask, req: Request):
     return out("bank", m, engine="local") if m else out("unknown", engine="local")
 
 
+@app.get("/api/speak/{token}")
+async def speak(token: str, v: str):
+    text = SPOKEN.get(token)
+    if not text or v not in VOICES or not DARIJAT_KEY:
+        return JSONResponse({"error": "غير متاح"}, 404)
+    if (token, v) not in CLIPS:
+        try:
+            async with httpx.AsyncClient(timeout=20) as h:
+                r = await h.post(f"{DARIJAT}/api/v2/external/generate-audio", headers={"Authorization": f"Bearer {DARIJAT_KEY}", "Accept": "application/json"},
+                                 json={"text": text, "voice_name": VOICES[v], "speed": 1.0})
+                r.raise_for_status()
+                url = r.json()["audio_url"]
+                if not url.startswith(DARIJAT + "/"):
+                    raise ValueError("audio host")
+                a = await h.get(url)
+                a.raise_for_status()
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("darijat %s", type(e).__name__)
+            return JSONResponse({"error": "تعذر النطق"}, 502)
+        CLIPS[(token, v)] = a.content
+        while len(CLIPS) > 30:
+            CLIPS.popitem(last=False)
+    return Response(CLIPS[(token, v)], media_type="audio/mpeg")
+
+
 @app.get("/api/bank")
 def bank():
-    return {"categories": BANK["categories"], "greet": SYSTEM_LINES["greet"]["a"], "again": SYSTEM_LINES["again"]["a"],
+    return {"categories": BANK["categories"], "voices": [{"id": k, "name": n} for k, n in VOICES.items()], "greet": SYSTEM_LINES["greet"]["a"], "again": SYSTEM_LINES["again"]["a"],
             "items": [{k: x[k] for k in ("id", "cat", "q", "a", "next")} for x in BANK["items"]]}
 
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True, "ai": bool(client), "items": len(ITEMS)}
+    return {"ok": True, "ai": bool(client), "tts": bool(DARIJAT_KEY), "items": len(ITEMS)}
 
 
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
