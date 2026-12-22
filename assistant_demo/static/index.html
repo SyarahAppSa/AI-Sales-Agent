@@ -1,10 +1,10 @@
 <!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>مساعد سيارة آب الذكي</title><meta name="robots" content="noindex"><link rel="icon" href="/static/logo.svg">
+<title>مفتاح من سيارة آب</title><meta name="robots" content="noindex"><link rel="icon" href="/static/miftah-icon.svg">
 <style>
 @font-face{font-family:Plex;font-weight:400;src:url(/static/fonts/ibm-plex-arabic-400.ttf);font-display:swap}
 @font-face{font-family:Plex;font-weight:600;src:url(/static/fonts/ibm-plex-arabic-600.ttf);font-display:swap}
 @font-face{font-family:Plex;font-weight:700;src:url(/static/fonts/ibm-plex-arabic-700.ttf);font-display:swap}
-:root{--brand:#66489D;--ink:#161124;--deep:#271F59;--pale:#C0B1D7;--bg:#F4F4FA;--soft:#EDE8F5;--line:#E7E1F0;--muted:#5E5871;--err:#C0262D}
+:root{--brand:#7E3DFA;--ink:#161124;--deep:#1B1530;--pale:#C9B6F7;--bg:#F6F4FB;--soft:#F0EAFE;--line:#E7E1F0;--muted:#5E5871;--err:#C0262D}
 *{box-sizing:border-box}html,body{margin:0}[hidden]{display:none!important}
 body{font-family:Plex,Tahoma,sans-serif;background:var(--bg);color:var(--ink);line-height:1.7;display:flex;flex-direction:column;min-height:100dvh}
 button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none}button:disabled{opacity:.5;cursor:default}
@@ -12,7 +12,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;backgroun
 svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
 header{background:#fff;border-bottom:1px solid var(--line)}
 .bar{max-width:1240px;margin:auto;padding:12px 20px;display:flex;align-items:center;gap:24px}
-.bar img{height:44px;display:block}.bar nav{margin-inline-start:auto;display:flex;gap:6px}
+.bar img{height:52px;display:block}.bar nav{margin-inline-start:auto;display:flex;gap:6px}
 .bar nav button{padding:8px 14px;border-radius:10px;font-weight:600;font-size:15px;min-height:44px}.bar nav button:hover,.bar nav [aria-current=true]{background:var(--soft);color:var(--brand)}
 main{flex:1;display:flex;flex-direction:column;padding:20px;min-height:0}
 .stage{flex:1;background:#fff;border-radius:28px;max-width:1240px;width:100%;margin:auto;display:flex;flex-direction:column;min-height:0;overflow:hidden}
@@ -20,7 +20,7 @@ main{flex:1;display:flex;flex-direction:column;padding:20px;min-height:0}
 h1,h2,h3{line-height:1.4;margin:0;text-wrap:balance}.entry h2{font-size:26px}
 .note{background:var(--soft);border-radius:16px;padding:16px 18px;margin:18px 0 28px;font-size:14px}.note b{display:block}.note span{color:var(--muted)}
 .btn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:50px;border-radius:14px;font-weight:600;margin-top:12px;padding:8px 18px}
-.solid{background:var(--brand);color:#fff}.solid:hover{background:#573c88}.out{border:1.5px solid var(--brand);color:var(--brand)}.out:hover{background:var(--soft)}
+.solid{background:var(--brand);color:#fff}.solid:hover{background:#5F25CC}.out{border:1.5px solid var(--brand);color:var(--brand)}.out:hover{background:var(--soft)}
 .vs{margin-top:14px}.vs b{font-size:14px}.vs div{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:6px}.vs button{border:1px solid var(--pale);border-radius:12px;min-height:44px;font-weight:600;font-size:15px}.vs button:hover{background:var(--soft)}.vs [aria-pressed=true]{background:var(--soft);border:2px solid var(--brand);color:var(--brand)}
 .hero{background:var(--deep);color:#fff;border-radius:24px;padding:52px 44px}
 .hero h1{font-size:clamp(28px,3.6vw,42px)}.hero>p{color:#DDD3EC;max-width:52ch;margin:14px 0 30px;font-size:17px}
@@ -51,7 +51,7 @@ dialog h2{font-size:22px}dialog label{display:block;font-weight:600;font-size:14
 .small{font-size:13px;color:var(--muted)}.bad{color:var(--err);font-size:14px;min-height:22px;margin:8px 0 0}
 footer{text-align:center;padding:0 16px 14px;font-size:13px;color:var(--muted)}
 body.live{height:100dvh}body.live footer{display:none}
-@media(max-width:900px){.entry{grid-template-columns:1fr;gap:28px;padding:22px}.hero{padding:30px 22px}main{padding:10px}.bar{padding:8px 12px;gap:8px}.bar img{height:36px}.bar nav{gap:0}.bar nav button{padding:8px 10px;font-size:14px}.stage{border-radius:20px}}
+@media(max-width:900px){.entry{grid-template-columns:1fr;gap:28px;padding:22px}.hero{padding:30px 22px}main{padding:10px}.bar{padding:8px 12px;gap:8px}.bar img{height:42px}.bar nav{gap:0}.bar nav button{padding:8px 10px;font-size:14px}.stage{border-radius:20px}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 </style></head><body>
 <svg hidden><defs>
@@ -67,22 +67,22 @@ body.live{height:100dvh}body.live footer{display:none}
 <symbol id="chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-12 7l-6 2 2-5.500A8 8 0 1 1 21 12z"/></symbol>
 <symbol id="end" viewBox="0 0 24 24"><path d="M3 14c5-6 13-6 18 0l-3 3-4-2v-3a10 10 0 0 0-4 0v3l-4 2z"/></symbol>
 <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol></defs></svg>
-<header><div class="bar"><button id="home" aria-label="سيارة آب، الصفحة الرئيسية"><img src="/static/logo.svg" alt="سيارة آب"></button><nav><button data-v="entry">الرئيسية</button><button data-v="bank">بنك الأسئلة</button></nav></div></header>
+<header><div class="bar"><button id="home" aria-label="مفتاح من سيارة آب، الصفحة الرئيسية"><img src="/static/miftah.svg" alt="مفتاح من سيارة آب"></button><nav><button data-v="entry">الرئيسية</button><button data-v="bank">بنك الأسئلة</button></nav></div></header>
 <main>
 <section class="stage" id="entry"><div class="entry">
- <div><h2>كيف أقدر أساعدك؟</h2><div class="note"><b>هذه نسخة تجريبية للمساعد الذكي</b><span>الهدف منها استعراض طريقة التفاعل والإجابة. للطلبات الفعلية تواصل على <bdi>800 303 0305</bdi>.</span></div>
- <h2>كيف تفضل إجراء التجربة؟</h2><div class="vs" role="group" aria-label="صوت المساعد"><b>صوت المساعد</b><div id="vs"></div></div><button class="btn solid" data-go="chat"><svg><use href="#chat"/></svg>محادثة جديدة</button><button class="btn out" data-go="call"><svg><use href="#phone"/></svg>مكالمة جديدة</button></div>
- <div class="hero"><h1>مساعدك الذكي لإدارة وقود أسطولك</h1><p>اسأل عن الباقات والشريحة الذكية والمحطات والتقارير، ويوصلك الجواب خلال ثوانٍ نصًا أو صوتًا.</p><h3>أكثر الأسئلة شيوعًا</h3><div class="chips" id="hot"></div></div>
+ <div><h2>كيف أقدر أساعدك؟</h2><div class="note"><b>هذه نسخة تجريبية من مفتاح</b><span>الهدف منها استعراض طريقة التفاعل والإجابة. للطلبات الفعلية تواصل على <bdi>800 303 0305</bdi>.</span></div>
+ <h2>كيف تفضل إجراء التجربة؟</h2><div class="vs" role="group" aria-label="صوت مفتاح"><b>صوت مفتاح</b><div id="vs"></div></div><button class="btn solid" data-go="chat"><svg><use href="#chat"/></svg>محادثة جديدة</button><button class="btn out" data-go="call"><svg><use href="#phone"/></svg>مكالمة جديدة</button></div>
+ <div class="hero"><h1>مفتاح، مساعدك لإدارة وقود أسطولك</h1><p>اسأل عن الباقات والشريحة الذكية والمحطات والتقارير، ويوصلك الجواب خلال ثوانٍ نصًا أو صوتًا.</p><h3>أكثر الأسئلة شيوعًا</h3><div class="chips" id="hot"></div></div>
 </div></section>
-<section class="stage" id="talk" hidden><div class="top"><b>مساعد سيارة آب</b><button class="ib" id="close" aria-label="إنهاء والعودة للرئيسية"><svg><use href="#x"/></svg></button></div>
+<section class="stage" id="talk" hidden><div class="top"><b>مفتاح</b><button class="ib" id="close" aria-label="إنهاء والعودة للرئيسية"><svg><use href="#x"/></svg></button></div>
  <div class="log" id="log" aria-live="polite"></div>
  <form class="comp" id="comp"><input id="txt" maxlength="400" placeholder="اكتب رسالتك هنا..." aria-label="رسالتك" autocomplete="off"><button type="button" class="ib" id="mic" aria-label="تسجيل صوت"><svg><use href="#mic"/></svg></button><button class="ib send" aria-label="إرسال"><svg><use href="#send"/></svg></button></form>
  <div class="call" id="call" hidden><button class="orb" id="orb" aria-label="اضغط لمقاطعة المساعد والتحدث"><svg><use href="#mic"/></svg></button><time id="tm">00:00</time><div class="st" id="st" role="status"></div><div class="ctl"><button id="mu" aria-label="كتم الميكروفون" aria-pressed="false"><svg><use href="#mute"/></svg></button><button class="end" id="hang" aria-label="إنهاء المكالمة"><svg><use href="#end"/></svg></button></div>
  <form class="comp" id="ccomp" hidden><input id="ctxt" maxlength="400" placeholder="اكتب سؤالك ويرد عليك بالصوت" aria-label="سؤالك" autocomplete="off"><button class="ib send" aria-label="إرسال"><svg><use href="#send"/></svg></button></form></div>
 </section>
 <section class="stage" id="bank" hidden><div class="bank"><h2>بنك الأسئلة والإجابات</h2><p id="cnt"></p><input class="find" id="find" type="search" placeholder="ابحث في الأسئلة" aria-label="ابحث في الأسئلة"><div id="list"></div></div></section>
-</main><footer>سيارة آب، نسخة تجريبية</footer>
-<dialog id="lead"><form method="dialog" id="lf" novalidate><h2>قبل أن نبدأ</h2><p class="small">أنت تتحدث مع مساعد آلي. نحفظ بياناتك ومحادثتك <span id="keep">90</span> يومًا ليرد عليك فريق سيارة آب عند الحاجة ونحسّن الإجابات، ثم تُحذف. ويمكنك طلب حذفها قبل ذلك من الفريق.</p>
+</main><footer>مفتاح من سيارة آب، نسخة تجريبية</footer>
+<dialog id="lead"><form method="dialog" id="lf" novalidate><h2>قبل أن نبدأ</h2><p class="small">مفتاح مساعد آلي وليس إنسانًا. نحفظ بياناتك ومحادثتك <span id="keep">90</span> يومًا ليرد عليك فريق سيارة آب عند الحاجة ونحسّن الإجابات، ثم تُحذف. ويمكنك طلب حذفها قبل ذلك من الفريق.</p>
 <label>الاسم<input name="name" autocomplete="name" maxlength="60"></label><label>البريد الإلكتروني<input name="email" type="email" dir="ltr" autocomplete="email"></label><label>رقم الجوال<input name="phone" type="tel" dir="ltr" autocomplete="tel" placeholder="05XXXXXXXX"></label><p class="bad" id="le" role="alert"></p>
 <button class="btn solid" value="ok">متابعة</button><button class="btn" type="button" id="lx">إغلاق</button></form></dialog>
 <script>
@@ -143,7 +143,7 @@ $('comp').onsubmit=e=>{e.preventDefault();if(busy)return;const t=$('txt').value;
 if(!SR)$('mic').hidden=true;$('mic').onclick=()=>{if(rec){rec.stop();return}const m=$('mic'),off=()=>{m.classList.remove('rec');$('txt').placeholder='اكتب رسالتك هنا...'};stopAudio();m.classList.add('rec');$('txt').placeholder='يستمع إليك...';hear(t=>{off();ask(t)},e=>{off();if(e==='not-allowed')$('txt').placeholder='اسمح للميكروفون من إعدادات المتصفح'})};
 /* ---- البنك */
 const N=t=>t.replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
-function list(){const f=N($('find').value.trim());$('list').replaceChildren();let n=0;for(const c of B.categories){const xs=B.items.filter(x=>x.cat===c.id&&N(x.q+x.a).includes(f));if(!xs.length)continue;$('list').append(el('h3','',c.title));for(const x of xs){n++;const d=el('details'),a=el('div','acts');d.append(el('summary','',x.q),el('p','',x.a));const b=el('button','ib');b.setAttribute('aria-label','تشغيل الصوت');b.append(ic('play'));b.onclick=async()=>{if(b.classList.contains('on'))return stopAudio();const p=say(x.a,x.id);b.classList.add('on');b.replaceChildren(ic('stop'));await p;b.classList.remove('on');b.replaceChildren(ic('play'))};a.append(b);d.append(a);$('list').append(d)}}if(!n)$('list').append(el('p','','لا توجد نتيجة. جرّب كلمة أخرى أو اسأل المساعد مباشرة.'))}
+function list(){const f=N($('find').value.trim());$('list').replaceChildren();let n=0;for(const c of B.categories){const xs=B.items.filter(x=>x.cat===c.id&&N(x.q+x.a).includes(f));if(!xs.length)continue;$('list').append(el('h3','',c.title));for(const x of xs){n++;const d=el('details'),a=el('div','acts');d.append(el('summary','',x.q),el('p','',x.a));const b=el('button','ib');b.setAttribute('aria-label','تشغيل الصوت');b.append(ic('play'));b.onclick=async()=>{if(b.classList.contains('on'))return stopAudio();const p=say(x.a,x.id);b.classList.add('on');b.replaceChildren(ic('stop'));await p;b.classList.remove('on');b.replaceChildren(ic('play'))};a.append(b);d.append(a);$('list').append(d)}}if(!n)$('list').append(el('p','','لا توجد نتيجة. جرّب كلمة أخرى أو اسأل مفتاح مباشرة.'))}
 $('find').oninput=list;view('entry');
 fetch('/api/bank').then(r=>r.json()).then(b=>{B=b;for(const x of b.items)Q[x.id]=x;try{voice=localStorage.getItem('syarah_demo_voice')||voice}catch{}if(!b.voices.some(v=>v.id===voice))voice=b.voices[0].id;
 const mark=()=>[...$('vs').children].forEach(x=>x.setAttribute('aria-pressed',x.dataset.id===voice));for(const v of b.voices){const x=el('button','',v.name);x.dataset.id=v.id;x.onclick=()=>{voice=v.id;try{localStorage.setItem('syarah_demo_voice',v.id)}catch{}mark();say('','sys_hello')};$('vs').append(x)}mark();$('keep').textContent=b.keep;$('cnt').textContent=`${b.items.length} سؤالًا بإجاباتها المكتوبة والمسموعة.`;for(const [i,t] of[['price_all','أسعار الباقات'],['chip_what','الشريحة الذكية'],['stations_near','أقرب محطة'],['limits','حدود الاستهلاك'],['wallet_charge','شحن المحفظة'],['invoice','الفواتير'],['reports','التقارير'],['services_all','الغسيل والصيانة']]){const x=el('button','',t);x.onclick=()=>gate('chat',Q[i].q);$('hot').append(x)}list()});

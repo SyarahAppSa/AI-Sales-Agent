@@ -240,7 +240,7 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(Text)
 
 
-DEFAULTS = {"bot_on": "1", "retention_days": "90", "agent_daily_usd": "10", "wa_managers": "",
+DEFAULTS = {"bot_on": "1", "retention_days": "90", "agent_daily_usd": "5", "wa_managers": "",
             "say": "سيارة آب = سيّارا آب"}  # قاموس النطق: المكتوب = المنطوق، سطر لكل كلمة
 
 
