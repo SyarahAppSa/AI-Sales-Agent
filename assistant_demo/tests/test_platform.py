@@ -121,6 +121,18 @@ def test_setup_once_and_roles(boss):
         assert c.get("/console/api/me").status_code == 401
 
 
+def test_trial_link(web, monkeypatch):
+    go = lambda k: web.post("/console/api/trial", headers=H, json={"key": k}).status_code  # noqa: E731
+    assert go("") == 404  # غير مفعّل
+    monkeypatch.setattr(server.console, "TRIAL_KEY", "k" * 30)
+    assert go("x") == 404 and web.get("/console/api/me").status_code == 401
+    assert go("k" * 30) == 200 and go("k" * 30) == 200
+    assert web.get("/console/api/me").json()["role"] == "manager" and web.get("/console/api/settings").status_code == 200
+    assert web.get("/console/api/invite/setup-token-for-tests").json() == {"first": True}  # رابط أول مدير يبقى صالحًا
+    monkeypatch.setattr(server.console, "TRIAL_KEY", "")
+    assert web.get("/console/api/me").status_code == 401  # إيقاف الرابط يُخرج من دخل به
+
+
 def test_handoff_and_human_reply(boss):
     r = ask(boss, "ابي موظف", name="علي").json()
     assert r["wait"]

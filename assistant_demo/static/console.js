@@ -32,14 +32,14 @@ async function join(t){let i;try{i=await api('/invite/'+t)}catch(x){$('app').rep
 /* ---------- الهيكل ---------- */
 const NAV=[['home','الرئيسية'],['inbox','المحادثات'],['updates','التحديثات',1],['gaps','أسئلة بلا جواب',1],['bank','بنك الإجابات'],['team','نشرة الفريق'],['quality','الجودة والاختبارات',1],['agents','الوكلاء',1],['analytics','التحليلات',1],['settings','الإعدادات',1]];
 const PAGES={};let page='home',arg=null;
-async function boot(){try{ME=await api('/me')}catch{return auth()}
+async function boot(){const t=location.hash.match(/^#trial=([\w-]+)$/);if(t){try{await api('/trial',{key:t[1]})}catch(x){toast(x.message)}history.replaceState(null,'','/console')}try{ME=await api('/me')}catch{return auth()}
  const side=h('aside.side',{},h('a.logo',{href:'#home','aria-label':'الرئيسية'},h('img',{src:'/static/miftah-light.svg',alt:'مفتاح من سيارة آب'})),h('button.burger',{onclick:()=>side.classList.toggle('open')},'القائمة'),h('nav',{id:'nav'},NAV.filter(n=>!n[2]||ME.role==='manager').map(([k,t])=>h('a',{href:'#'+k,'data-k':k},t)),h('div.me',{},ME.name,h('br'),h('button',{onclick:async()=>{await api('/logout',{});ME=null;auth()}},'تسجيل الخروج'))));
  $('app').replaceChildren(h('div.shell',{},side,h('main',{id:'main'})));route();clearInterval(timer);timer=setInterval(tick,8000)}
 function paint(){document.querySelectorAll('#nav a').forEach(a=>{const k=a.dataset.k,n=ME.badges[k==='quality'?'quality':k]||0,t=k==='quality'?n+(ME.badges.tests||0):n;a.toggleAttribute('aria-current',k===page);if(k===page)a.setAttribute('aria-current','page');a.querySelector('.n')?.remove();if(t)a.append(h('span.n'+(k==='inbox'?'.hot':''),{},t))});document.title=(ME.badges.inbox?`(${ME.badges.inbox}) `:'')+'مفتاح، لوحة التحكم'}
 async function tick(){if(document.hidden||!ME)return;try{const old=ME.badges.inbox;ME=await api('/me');paint();if(ME.badges.inbox>old)toast('عميل جديد ينتظر موظفًا');if(page==='inbox')PAGES.inbox.tick()}catch{}}
 async function refresh(){if(!ME)return;const my=++seq,m=$('main');try{const v=await PAGES[page](arg);if(my!==seq)return;m.replaceChildren(...[v].flat(9).filter(Boolean));ME=await api('/me');paint()}catch(x){if(my===seq&&ME)m.replaceChildren(empty('تعذر فتح الصفحة',x.message),h('div',{style:'text-align:center'},btn('حاول مرة ثانية',refresh)))}}
 function route(){if(!ME)return auth();[page,arg]=location.hash.slice(1).split('/');if(!PAGES[page]||NAV.find(n=>n[0]===page)[2]&&ME.role!=='manager')page='home';document.querySelector('.side')?.classList.remove('open');$('main').replaceChildren(h('p.muted',{},'جاري التحميل...'));paint();refresh();scrollTo(0,0)}
-onhashchange=route;
+onhashchange=()=>/^#(trial|setup|invite)=/.test(location.hash)?boot():route();
 
 /* ---------- الرئيسية ---------- */
 const pct=x=>x==null?'لا يوجد بعد':x+'%';

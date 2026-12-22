@@ -23,6 +23,9 @@ from db import (DEFAULTS, RIYADH, Ack, Audit, Brief, Case, Conv, Gap, Item, Logi
 
 api = APIRouter(prefix="/console/api")
 SETUP = os.environ.get("SETUP_TOKEN", "").strip()
+# المرحلة التجريبية: رابط خاص يدخل كمدير بلا حساب. حذف المتغير يقفله ويُخرج من دخل به.
+TRIAL_KEY = os.environ.get("TRIAL_KEY", "").strip()
+TRIAL_USER = "trial@local"
 sha = lambda t: hashlib.sha256(t.encode()).hexdigest()  # noqa: E731
 
 
@@ -70,7 +73,7 @@ def user(req: Request, _=Depends(guard)):
     with S() as s:
         x = s.get(Login, sha(t)) if t else None
         u = s.get(User, x.user_id) if x and x.until > now() else None
-        if not u or not u.active:
+        if not u or not u.active or (u.email == TRIAL_USER and not TRIAL_KEY):
             fail("سجل الدخول أولًا", 401)
         return u
 
@@ -109,6 +112,26 @@ def login(b: LoginIn, req: Request, resp: Response):
     return {"ok": True}
 
 
+class Trial(BaseModel):
+    key: str = Field(max_length=100)
+
+
+@api.post("/trial", dependencies=[Depends(guard)])
+def trial(b: Trial, req: Request, resp: Response):
+    if not TRIAL_KEY or not hmac.compare_digest(sha(b.key), sha(TRIAL_KEY)):
+        throttle("trial:" + ip(req))
+        fail("رابط الدخول التجريبي غير صحيح أو أُوقف", 404)
+    with S() as s:
+        u = s.scalar(select(User).where(User.email == TRIAL_USER))
+        if not u:
+            u = User(email=TRIAL_USER, name="مدير المنشأة", role="manager")
+            s.add(u)
+        audit(s, u.name, "دخل بالرابط التجريبي")
+        s.commit()
+        login_as(resp, req, u.id)
+    return {"ok": True}
+
+
 class Accept(BaseModel):
     token: str = Field(max_length=100)
     email: str = Field("", max_length=200)
@@ -120,7 +143,7 @@ class Accept(BaseModel):
 def invite_info(token: str, req: Request):
     throttle("inv:" + ip(req))
     with S() as s:
-        if SETUP and hmac.compare_digest(sha(token), sha(SETUP)) and not s.scalar(select(User.id).limit(1)):
+        if SETUP and hmac.compare_digest(sha(token), sha(SETUP)) and not s.scalar(select(User.id).where(User.email != TRIAL_USER).limit(1)):
             return {"first": True}
         u = s.scalar(select(User).where(User.invite == sha(token), User.invite_until > now(), User.active))
         return {"first": False, "email": u.email, "name": u.name} if u else fail("الرابط منتهي أو مستخدم من قبل. اطلب رابطًا جديدًا من المدير.", 404)
