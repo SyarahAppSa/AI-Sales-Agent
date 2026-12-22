@@ -89,7 +89,7 @@ def out(kind, id=None, text=None, engine="bank"):
         speak = None
         if DARIJAT_KEY:
             speak = secrets.token_urlsafe(12)
-            SPOKEN[speak] = text[:600]
+            SPOKEN[speak] = text[:600].replace("سيارة آب", "سيّارا آب")  # بالتاء ينطقها الصوت «سيارت آب»
             while len(SPOKEN) > 300:
                 SPOKEN.popitem(last=False)
         return {"text": text, "audio": None, "speak": speak, "next": ITEMS[id]["next"] if id in ITEMS else [], "id": None, "engine": engine}

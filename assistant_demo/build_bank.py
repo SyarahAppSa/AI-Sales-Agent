@@ -156,6 +156,10 @@ if __name__ == "__main__":
     assert len(ids) == len(B), "معرّف مكرر"
     assert all(n in ids for x in B for n in x["next"]), "سؤال مقترح غير موجود"
     assert {x["cat"] for x in B} == {c for c, _ in CATS}
+    # المنطوق فقط: "سيارة آب" ينطقها الصوت "سيارت آب"، والألف تمنع التاء
+    for x in B:
+        x["s"] = x["s"].replace("سيارة آب", "سيّارا آب")
+    SYS = {k: (a, s.replace("سيارة آب", "سيّارا آب")) for k, (a, s) in SYS.items()}
     out = {"categories": [{"id": i, "title": t} for i, t in CATS], "items": B,
            "system": {k: {"a": a, "s": s} for k, (a, s) in SYS.items()}}
     Path(__file__).with_name("bank.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
