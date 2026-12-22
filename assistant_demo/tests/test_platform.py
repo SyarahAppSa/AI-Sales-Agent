@@ -426,6 +426,78 @@ def test_darijat_retry(clean, monkeypatch):
     assert hits == ["سيّارا آب معك"] * 2
 
 
+def test_answer_shows_approval_date(web):
+    assert ask(web, "وش الشريحة").json()["updated"] == db.today().isoformat()
+    assert ask(web, "عندكم مكيف؟").json()["updated"] is None
+
+
+def test_assist_does_not_send(boss, clean):
+    ask(boss, "كم رصيدي ابي موظف")
+    c = boss.get("/console/api/convs").json()[0]
+    n = len(boss.get(f"/console/api/convs/{c['id']}").json()["msgs"])
+    r = boss.post(f"/console/api/convs/{c['id']}/assist").json()
+    assert r["reply"] and "العميل: كم رصيدي" in clean.assist
+    assert len(boss.get(f"/console/api/convs/{c['id']}").json()["msgs"]) == n
+
+
+def test_customer_export_and_delete(boss, clean):
+    ask(boss, "وش الشريحة", phone="0500000001", name="خالد")
+    ask(boss, "وش الشريحة", sid="z" * 30, phone="0555555555")
+    hook(boss, wa_msg("وش الشريحة", "m1"))  # نفس الرقم بصيغته الدولية
+    mine = next(c for c in boss.get("/console/api/convs").json() if c["phone"] == "0500000001")
+    d = boss.get(f"/console/api/convs/{mine['id']}/export").json()["conversations"]
+    assert {x["channel"] for x in d} == {"web", "whatsapp"} and all(x["messages"] for x in d)
+    boss.delete(f"/console/api/convs/{mine['id']}?person=true")
+    assert [c["phone"] for c in boss.get("/console/api/convs").json()] == ["0555555555"]
+
+
+def test_simulation(boss, clean):
+    assert "1 من 2" in finish(boss, boss.post("/console/api/run/sim").json()["run"])["summary"]
+    d = boss.get("/console/api/sim").json()
+    assert d["rows"][1]["gap"] and not d["rows"][1]["ok"] and d["rows"][0]["reply"]
+    boss.post("/console/api/gaps", json={"q": d["rows"][1]["q"]})
+    assert boss.get("/console/api/gaps").json()[0]["q"] == "عندكم مكيف؟"
+
+
+def test_wa_connect_from_console(boss, clean, monkeypatch):
+    import httpx
+    from cryptography.fernet import Fernet
+    seen, broken = [], []
+
+    def meta(req):
+        seen.append((req.method, req.url.path))
+        if any(b in req.url.path for b in broken):
+            return httpx.Response(400, json={"error": {"message": "bad secret " + "a" * 32}})
+        if req.url.path.endswith("phone_numbers"):
+            return httpx.Response(200, json={"data": [{"id": "22222", "display_phone_number": "+966 50", "verified_name": "سيارة آب"}]})
+        if req.url.path.endswith("subscriptions"):  # Meta تتحقق من رابطنا أثناء الطلب
+            from urllib.parse import parse_qs
+            f = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
+            assert f["verify_token"] == whatsapp.E["WA_VERIFY_TOKEN"] and f["callback_url"] == "https://testserver/webhooks/whatsapp"
+        return httpx.Response(200, json={"success": True})
+    real, before = httpx.AsyncClient, dict(whatsapp.E)
+    monkeypatch.setattr(whatsapp, "VAULT", Fernet.generate_key().decode())
+    monkeypatch.setattr(whatsapp.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(meta)))
+    b = {"token": "TOKEN" * 10, "phone_id": "22222", "waba_id": "33333", "app_id": "44444", "app_secret": "a" * 32, "pin": "123456"}
+    try:
+        assert not boss.post("/console/api/whatsapp", json=b | {"phone_id": "99999"}).json()["ok"] and whatsapp.E == before
+        broken.append("subscriptions")
+        r = boss.post("/console/api/whatsapp", json=b).json()
+        assert not r["ok"] and len(r["done"]) == 2 and "a" * 32 not in r["error"] and whatsapp.E == before
+        broken.clear()
+        assert boss.post("/console/api/whatsapp", json=b).json()["ok"]
+        assert whatsapp.E["WA_TOKEN"] == b["token"] and b["token"] not in db.setting("wa_vault")
+        s = boss.get("/console/api/settings").text
+        assert b["token"] not in s and b["app_secret"] not in s and "سيارة آب" in s
+        whatsapp.E.update(before)
+        whatsapp.load()  # بعد إعادة تشغيل الخادم
+        assert whatsapp.E["WA_TOKEN"] == b["token"] and whatsapp.E["WA_PHONE_ID"] == "22222"
+        boss.delete("/console/api/whatsapp")
+        assert not whatsapp.E["WA_TOKEN"] == b["token"]
+    finally:
+        whatsapp.E.update(before)
+
+
 def test_plain_text():
     t = agents.plain("<html><style>x{}</style><nav>قائمة</nav><p>السعر &amp; 5 ريال</p><script>a()</script><div>ثاني سطر</div></html>", "text/html")
     assert t == "السعر & 5 ريال\nثاني سطر"

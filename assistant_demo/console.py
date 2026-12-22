@@ -271,6 +271,36 @@ async def reply(id: int, b: Text, u=Depends(user)):
     return {"ok": True}
 
 
+@api.post("/convs/{id}/assist")
+async def assist(id: int, u=Depends(user)):
+    with S() as s:
+        get(s, Conv, id)
+        h = [(m.role, m.text[:1500]) for m in s.scalars(select(Msg).where(Msg.conv_id == id, Msg.role != "system").order_by(Msg.id.desc()).limit(20))][::-1]
+    if not brain.client or not brain.budget():
+        fail("الاقتراح غير متاح الآن. اكتب ردك بنفسك.", 503)
+    try:
+        return await brain.assist(h)
+    except (brain.anthropic.APIError, ValueError, KeyError, StopIteration):
+        fail("تعذر تجهيز الاقتراح. حاول مرة ثانية أو اكتب ردك بنفسك.", 502)
+
+
+def same_person(c):
+    """محادثات نفس العميل في كل القنوات. الرقم يكفي بآخر 9 خانات."""
+    p = re.sub(r"\D", "", c.phone)[-9:]
+    return or_(Conv.id == c.id, *([Conv.phone.endswith(p)] if len(p) == 9 else []))
+
+
+@api.get("/convs/{id}/export")
+def export(id: int, u=Depends(manager)):
+    with S() as s:
+        c = get(s, Conv, id)
+        cs = s.scalars(select(Conv).where(same_person(c)).order_by(Conv.id)).all()
+        out = [x.dict("channel", "name", "phone", "email", "created", "reason") | {"messages": [m.dict("role", "text", "at") for m in s.scalars(select(Msg).where(Msg.conv_id == x.id).order_by(Msg.id))]} for x in cs]
+        audit(s, u.name, f"صدّر بيانات عميل ({len(cs)} محادثة)")
+        s.commit()
+    return {"conversations": out}
+
+
 @api.post("/convs/{id}/{act}")
 def conv_act(id: int, act: str, u=Depends(user)):
     with S() as s:
@@ -292,10 +322,13 @@ def conv_act(id: int, act: str, u=Depends(user)):
 
 
 @api.delete("/convs/{id}")
-def conv_del(id: int, u=Depends(manager)):
+def conv_del(id: int, person: bool = False, u=Depends(manager)):
     with S() as s:
-        s.delete(get(s, Conv, id))
-        audit(s, u.name, f"حذف المحادثة رقم {id} وبيانات صاحبها")
+        c = get(s, Conv, id)
+        cs = s.scalars(select(Conv).where(same_person(c))).all() if person else [c]
+        for x in cs:
+            s.delete(x)
+        audit(s, u.name, f"حذف كل بيانات عميل ({len(cs)} محادثة)" if person else f"حذف المحادثة رقم {id}")
         s.commit()
     return {"ok": True}
 
@@ -555,6 +588,25 @@ def quality_ok(id: int, u=Depends(manager)):
     return {"ok": True}
 
 
+@api.get("/sim")
+def sim(u=Depends(manager)):
+    with S() as s:
+        r = s.scalar(select(Run).where(Run.agent == "sim", Run.status == "done").order_by(Run.id.desc()).limit(1))
+        return r and {"at": r.ended.isoformat(), "summary": r.summary, "rows": r.data["rows"]}
+
+
+class Q(BaseModel):
+    q: str = Field(min_length=3, max_length=300)
+
+
+@api.post("/gaps")
+def gap_add(b: Q, u=Depends(manager)):
+    with S() as s:
+        chat.gap(s, b.q.strip())
+        s.commit()
+    return {"ok": True}
+
+
 @api.get("/cases")
 def cases(u=Depends(manager)):
     with S() as s:
@@ -625,10 +677,41 @@ def settings(req: Request, u=Depends(manager)):
     host = req.headers.get("x-forwarded-host") or req.headers.get("host")
     with S() as s:
         return {"values": {k: setting(k) for k in DEFAULTS}, "spent": round(agents.spent_today(), 2),
-                "wa": {k: bool(v) for k, v in whatsapp.E.items()} | {"url": f"https://{host}/webhooks/whatsapp", "month": whatsapp.month_count()},
+                "wa": {k: bool(v) for k, v in whatsapp.E.items()} | {"url": f"https://{host}/webhooks/whatsapp", "month": whatsapp.month_count(), "ready": whatsapp.ready(), "number": setting("wa_number").split("|"), "saved": bool(setting("wa_vault"))},
                 "models": {"reply": brain.MODEL, "agents": agents.MODELS[0]},
                 "users": [x.dict("id", "name", "email", "role", "active") | {"joined": bool(x.pw)} for x in s.scalars(select(User).order_by(User.id))],
                 "audit": [a.dict("who", "what", "at") for a in s.scalars(select(Audit).order_by(Audit.id.desc()).limit(60))]}
+
+
+class WaIn(BaseModel):
+    token: str = Field(min_length=20, max_length=1000, pattern=r"^\S+$")
+    phone_id: str = Field(pattern=r"^\d{5,25}$")
+    waba_id: str = Field(pattern=r"^\d{5,25}$")
+    app_id: str = Field(pattern=r"^\d{5,25}$")
+    app_secret: str = Field(pattern=r"^[0-9a-fA-F]{32}$")
+    pin: str = Field("", pattern=r"^(\d{6})?$")
+
+
+@api.post("/whatsapp")
+async def wa_connect(b: WaIn, req: Request, u=Depends(manager)):
+    host = req.headers.get("x-forwarded-host") or req.headers.get("host")
+    try:
+        done = await whatsapp.connect(**b.model_dump(), callback=f"https://{host}/webhooks/whatsapp")
+    except whatsapp.StepError as e:
+        return {"ok": False, "done": e.done, "step": e.step, "error": e.msg}
+    with S() as s:
+        audit(s, u.name, "ربط رقم واتساب")
+        s.commit()
+    return {"ok": True, "done": done}
+
+
+@api.delete("/whatsapp")
+def wa_off(u=Depends(manager)):
+    whatsapp.disconnect()
+    with S() as s:
+        audit(s, u.name, "فصل رقم واتساب")
+        s.commit()
+    return {"ok": True}
 
 
 class SettingsIn(BaseModel):

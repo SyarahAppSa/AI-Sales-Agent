@@ -22,6 +22,9 @@ class Claude:
         return self
 
     async def create(self, **k):
+        if "<conversation>" in k["messages"][0]["content"]:
+            self.assist = k["messages"][0]["content"]
+            return msg({"summary": "يسأل عن رصيده", "reply": "حياك الله، زودنا برقم الشركة.", "check": "رصيد المحفظة"})
         q = k["messages"][0]["content"].split("سؤال العميل الآن:\n")[1]
         r = {"kind": "unknown", "id": "none", "text": "", "reason": "none", "on_topic": True}
         ids = k["output_config"]["format"]["schema"]["properties"]["id"]["enum"]
@@ -43,7 +46,12 @@ class Claude:
 
     def stream(self, **k):
         self.calls.append(k)
-        d = self.agent.get("text") if "format" not in k["output_config"] else self.agent.get("json")
+        if "20 رسالة" in k["system"]:
+            d = {"tests": [{"who": f"عميل {i}", "q": q, "want": "x"} for i, q in enumerate(["وش الشريحة", "عندكم مكيف؟"])]}
+        elif "تحكم على ردود" in k["system"]:
+            d = {"verdicts": [{"n": 0, "note": "", "ok": True, "gap": False}, {"n": 1, "note": "الجواب ناقص", "ok": False, "gap": True}]}
+        else:
+            d = self.agent.get("text") if "format" not in k["output_config"] else self.agent.get("json")
 
         class Ctx:
             async def __aenter__(s):

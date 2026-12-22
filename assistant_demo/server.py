@@ -29,6 +29,7 @@ CATS, lines = db.init()
 brain.SYSTEM_LINES.update(lines)
 console.CATS[:] = CATS
 brain.reload()
+whatsapp.load()
 
 
 @asynccontextmanager
@@ -117,7 +118,7 @@ async def ask(b: Ask, req: Request):
             whatsapp.bg.add(x)
             x.add_done_callback(whatsapp.bg.discard)
     return {"id": mid, "text": r["text"], "audio": r["audio"], "next": r["next"], "end": r.get("end", False), "speak": speak, "parts": parts,
-            "wait": r["kind"] == "human", "engine": r["engine"]}
+            "wait": r["kind"] == "human", "engine": r["engine"], "updated": brain.live.dates.get(r["id"])}
 
 
 @app.get("/api/updates")

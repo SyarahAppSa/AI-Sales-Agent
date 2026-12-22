@@ -10,20 +10,89 @@ import json
 import logging
 import os
 import re
+import secrets
 from datetime import timedelta
 
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import func, select
 
 import agents
 import brain
 import chat
-from db import RIYADH, Conv, Msg, S, now, setting
+from db import RIYADH, Conv, Msg, S, now, set_setting, setting
 
 log = logging.getLogger("assistant")
-E = {k: os.environ.get(k, "").strip() for k in ("WA_TOKEN", "WA_PHONE_ID", "WA_APP_SECRET", "WA_VERIFY_TOKEN")}
+KEYS = ("WA_TOKEN", "WA_PHONE_ID", "WA_APP_SECRET", "WA_VERIFY_TOKEN")
+E = {k: os.environ.get(k, "").strip() for k in KEYS}
+VAULT = os.environ.get("DATA_KEY", "").strip()  # يشفّر مفاتيح الربط قبل حفظها في قاعدة البيانات
 API = os.environ.get("WA_API_BASE", "https://graph.facebook.com") + "/" + os.environ.get("WA_API_VERSION", "v27.0")
 bg: set = set()
+
+
+def load():
+    """المفاتيح المحفوظة من اللوحة تسبق متغيرات الخادم."""
+    raw = setting("wa_vault")
+    if raw and VAULT:
+        try:
+            E.update(json.loads(Fernet(VAULT.encode()).decrypt(raw.encode())))
+        except (InvalidToken, ValueError):
+            log.error("whatsapp vault unreadable")
+
+
+class StepError(Exception):
+    def __init__(self, done, step, msg):
+        self.done, self.step, self.msg = done, step, msg
+
+
+async def connect(token, phone_id, waba_id, app_id, app_secret, pin, callback):
+    """يفحص المفاتيح عند Meta ويضبط الاستقبال كاملًا. أي خطوة تفشل تعيد الإعداد السابق."""
+    if not VAULT:
+        raise StepError([], "الحفظ", "مفتاح التشفير DATA_KEY غير مضبوط على الخادم")
+    old, done, step = dict(E), [], ""
+    auth = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=30) as c:
+        async def call(m, path, **k):
+            r = await c.request(m, f"{API}/{path}", **k)
+            d = r.json() if r.content else {}
+            if r.status_code >= 400:
+                e = d.get("error", {})
+                raise RuntimeError(f"{e.get('error_user_msg') or e.get('message') or r.status_code}"[:250])
+            return d
+        try:
+            step = "رمز الوصول وحساب واتساب"
+            nums = (await call("GET", f"{waba_id}/phone_numbers", headers=auth, params={"fields": "id,display_phone_number,verified_name"})).get("data", [])
+            n = next((x for x in nums if x["id"] == phone_id), None)
+            if not n:
+                raise RuntimeError("معرّف الرقم غير موجود في حساب واتساب هذا")
+            done.append(step)
+            if pin:
+                step = "تفعيل الرقم"
+                await call("POST", f"{phone_id}/register", headers=auth, json={"messaging_product": "whatsapp", "pin": pin})
+                done.append(step)
+            E.update(WA_TOKEN=token, WA_PHONE_ID=phone_id, WA_APP_SECRET=app_secret, WA_VERIFY_TOKEN=secrets.token_urlsafe(24))
+            step = "سر التطبيق ورابط الاستقبال"  # Meta تتصل بالرابط أثناء هذه الخطوة
+            await call("POST", f"{app_id}/subscriptions", data={"object": "whatsapp_business_account", "callback_url": callback, "verify_token": E["WA_VERIFY_TOKEN"],
+                                                              "fields": "messages", "access_token": f"{app_id}|{app_secret}"})
+            done.append(step)
+            step = "استقبال رسائل الرقم"
+            await call("POST", f"{waba_id}/subscribed_apps", headers=auth)
+            done.append(step)
+        except (RuntimeError, httpx.HTTPError, ValueError, KeyError) as e:
+            E.update(old)
+            msg = str(e)[:250] or type(e).__name__
+            for x in (token, app_secret, pin):
+                msg = msg.replace(x, "***") if x else msg
+            raise StepError(done, step, msg)
+    set_setting("wa_vault", Fernet(VAULT.encode()).encrypt(json.dumps(E).encode()).decode())
+    set_setting("wa_number", f"{n.get('display_phone_number', '')}|{n.get('verified_name', '')}")
+    return done
+
+
+def disconnect():
+    set_setting("wa_vault", "")
+    set_setting("wa_number", "")
+    E.update({k: os.environ.get(k, "").strip() for k in KEYS})
 
 
 def ready():
