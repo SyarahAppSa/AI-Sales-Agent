@@ -40,8 +40,12 @@ async def clip(voice, text):
             return None
         try:
             async with httpx.AsyncClient(timeout=25) as x:
-                r = await x.post(f"{API}/api/v2/external/generate-audio", headers={"Authorization": f"Bearer {KEY}", "Accept": "application/json"},
-                                 json={"text": text, "voice_name": VOICES[voice], "speed": 1.0})
+                for n in range(2):  # أعطال داريجات اللحظية تزول بإعادة واحدة
+                    r = await x.post(f"{API}/api/v2/external/generate-audio", headers={"Authorization": f"Bearer {KEY}", "Accept": "application/json"},
+                                     json={"text": text, "voice_name": VOICES[voice], "speed": 1.0})
+                    if n or (r.status_code != 429 and r.status_code < 500):
+                        break
+                    await asyncio.sleep(1.5)
                 r.raise_for_status()
                 url = r.json()["audio_url"]
                 if not url.startswith(API + "/"):
@@ -49,7 +53,7 @@ async def clip(voice, text):
                 a = await x.get(url)
                 a.raise_for_status()
         except (httpx.HTTPError, ValueError, KeyError) as e:
-            log.warning("darijat %s", type(e).__name__)
+            log.warning("darijat %s %s", type(e).__name__, getattr(getattr(e, "response", None), "status_code", ""))
             return None
         with S() as s:
             s.merge(Clip(hash=h, data=a.content))

@@ -397,6 +397,23 @@ def test_static_audio_matches_bank(web):
     assert len(voice.split("عندك 120 مركبة في الباقة البرونزية، يعني 6000 ريال بالسنة. وهذا أوفر.")) == 2
 
 
+def test_darijat_retry(clean, monkeypatch):
+    import httpx
+    import voice
+    codes, hits = [500, 200], []
+
+    def reply(req):
+        if req.method == "GET":
+            return httpx.Response(200, content=b"mp3")
+        hits.append(json.loads(req.content)["text"])
+        return httpx.Response(codes.pop(0), json={"audio_url": voice.API + "/a.mp3"})
+    real = httpx.AsyncClient
+    monkeypatch.setattr(voice, "KEY", "k")
+    monkeypatch.setattr(voice.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(reply)))
+    assert asyncio.run(voice.clip("faisal", "سيارة آب معك")) == b"mp3"
+    assert hits == ["سيّارا آب معك"] * 2
+
+
 def test_plain_text():
     t = agents.plain("<html><style>x{}</style><nav>قائمة</nav><p>السعر &amp; 5 ريال</p><script>a()</script><div>ثاني سطر</div></html>", "text/html")
     assert t == "السعر & 5 ريال\nثاني سطر"

@@ -460,6 +460,7 @@ def start(name, by="الجدول", job=None):
             r = s.get(Run, rid)
             r.status, r.summary, r.data, r.cost, r.ended = st, text, data, usd, now()
             s.commit()
+        log.info("agent %s: %s, $%.3f, %s", name, st, usd, data if name in ("updates", "gaps", "quality", "tester") else "")
         return text
     t = asyncio.get_running_loop().create_task(go())
     tasks.add(t)
@@ -496,6 +497,9 @@ def purge():
 
 async def loop():
     await asyncio.sleep(20)
+    with S() as s:
+        for r in s.scalars(select(Run).where(Run.id.in_(select(func.max(Run.id)).group_by(Run.agent)))):
+            log.info("last run %s: %s, $%.3f, %s", r.agent, r.status, r.cost, r.data if r.agent in ("updates", "gaps", "quality", "tester") else "")
     cleaned = None
     while True:
         try:
