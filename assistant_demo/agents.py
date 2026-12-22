@@ -17,7 +17,7 @@ from sqlalchemy import case, delete, func, select
 
 import brain
 import voice
-from db import (RIYADH, Brief, Case, Clip, Conv, Gap, Item, Login, Msg, Proposal, Revision, Run, S, Source, audit, now, setting,
+from db import (RESTARTED, RIYADH, Brief, Case, Clip, Conv, Gap, Item, Login, Msg, Proposal, Revision, Run, S, Source, audit, now, setting,
                 today)
 
 log = logging.getLogger("assistant")
@@ -379,7 +379,7 @@ async def tester(run):
                 x.ok, x.got, x.ran = r["ok"], f"{r['got']}: {r['text']}"[:500], now()
         s.commit()
     bad = sum(not r["ok"] for r in res)
-    return f"{len(res) - bad} من {len(res)} سؤالًا سليم" + (f"، و{bad} تغير جوابه" if bad else ""), {"bad": bad}, sum(r["cost"] for r in res)
+    return f"{len(res) - bad} من {len(res)} سؤالًا سليم" + (f"، و{bad} تغير جوابه" if bad else ""), {"bad": bad, "failed": [f"{r['q']} -> {r['got']}" for r in res if not r["ok"]]}, sum(r["cost"] for r in res)
 
 
 def stats(since, until=None):
@@ -510,7 +510,7 @@ async def loop():
                 cleaned = t.date()
             for name, every, hour, wday in PLAN if brain.client else []:
                 with S() as s:
-                    last = s.scalar(select(func.max(Run.at)).where(Run.agent == name))
+                    last = s.scalar(select(func.max(Run.at)).where(Run.agent == name, Run.summary != RESTARTED))
                 if due(name, every, hour, wday, t, last):
                     start(name)
         except ValueError as e:

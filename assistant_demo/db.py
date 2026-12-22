@@ -260,6 +260,7 @@ def audit(s, who, what):
     s.add(Audit(who=who, what=what[:400]))
 
 
+RESTARTED = "توقف بسبب إعادة تشغيل الخادم"
 CASES = [  # أسئلة مرجعية بصياغة مختلفة عن البنك: (السؤال، الإجابة المتوقعة، رقم يجب أن يظهر)
     ("بكم اشتراككم يا طيب", "price_all", ""), ("وين القى محطه تقبلكم بجده", "stations_near", ""),
     ("عندي 120 سيارة كم ادفع بالسنه", "", "6000"), ("ابي احدد سقف يومي للسيارات", "limits", ""),
@@ -283,6 +284,6 @@ def init():
             s.add(Source(name="نصوص موقع سيارة آب", url="https://syarahapp.com.sa/translations/ar.json"))
         # عمل انقطع بإعادة تشغيل الخادم
         for r in s.scalars(select(Run).where(Run.status == "running")):
-            r.status, r.summary, r.ended = "failed", "توقف بسبب إعادة تشغيل الخادم", now()
+            r.status, r.summary, r.ended = "failed", RESTARTED, now()
         s.commit()
     return bank["categories"], bank["system"]

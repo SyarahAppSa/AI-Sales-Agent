@@ -113,7 +113,7 @@ def budget():
 
 def cost(model, u):
     i, o, r = PRICES.get(model, (8, 40, .8))
-    return ((u.input_tokens or 0) * i + (u.cache_creation_input_tokens or 0) * i * 1.25 + (u.cache_read_input_tokens or 0) * r + (u.output_tokens or 0) * o) / 1e6
+    return ((u.input_tokens or 0) * i + (u.cache_creation_input_tokens or 0) * i * 2 + (u.cache_read_input_tokens or 0) * r + (u.output_tokens or 0) * o) / 1e6
 
 
 def out(bank, kind, id="none", text="", reason="none", engine="bank", usd=0.0, on_topic=True):
