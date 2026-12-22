@@ -140,9 +140,9 @@ def test_handoff_and_human_reply(boss):
     assert c["name"] == "علي" and c["reason"] == "طلب موظفًا"
     assert ask(boss, "وش الشريحة").json()["audio"] == "chip_what"  # المساعد يكمل حتى يستلم الموظف
     assert boss.post(f"/console/api/convs/{c['id']}/reply", json={"text": "معك المدير"}).status_code == 200
-    u = boss.get(f"/api/updates?sid={SID}").json()
+    u = boss.get("/api/updates", headers={"X-Sid": SID}).json()
     assert u["status"] == "human" and u["msgs"][0]["text"] == "معك المدير"
-    assert boss.get(f"/api/updates?sid={'c' * 30}").json()["msgs"] == []
+    assert boss.get("/api/updates", headers={"X-Sid": "c" * 30}).json()["msgs"] == []
     assert ask(boss, "وش الشريحة").json() == {"human": True}  # المساعد يسكت
     boss.post(f"/console/api/convs/{c['id']}/release")
     assert "text" in ask(boss, "وش الشريحة").json()
@@ -441,14 +441,118 @@ def test_assist_does_not_send(boss, clean):
 
 
 def test_customer_export_and_delete(boss, clean):
+    """رقم كتبه زائر الموقع لا يكشف محادثة واتساب لصاحب الرقم إلا بتأكيد المدير."""
     ask(boss, "وش الشريحة", phone="0500000001", name="خالد")
-    ask(boss, "وش الشريحة", sid="z" * 30, phone="0555555555")
-    hook(boss, wa_msg("وش الشريحة", "m1"))  # نفس الرقم بصيغته الدولية
-    mine = next(c for c in boss.get("/console/api/convs").json() if c["phone"] == "0500000001")
-    d = boss.get(f"/console/api/convs/{mine['id']}/export").json()["conversations"]
-    assert {x["channel"] for x in d} == {"web", "whatsapp"} and all(x["messages"] for x in d)
-    boss.delete(f"/console/api/convs/{mine['id']}?person=true")
-    assert [c["phone"] for c in boss.get("/console/api/convs").json()] == ["0555555555"]
+    hook(boss, wa_msg("وش الشريحة", "m1"))
+    cs = {c["channel"]: c["id"] for c in boss.get("/console/api/convs").json()}
+    p = f"/console/api/convs/{cs['web']}"
+    assert {(x["id"], x["sure"]) for x in boss.get(p + "/person").json()} == {(cs["web"], True), (cs["whatsapp"], False)}
+    assert [x["channel"] for x in boss.get(p + "/export").json()["conversations"]] == ["web"]
+    assert len(boss.get(p + f"/export?ids={cs['web']},{cs['whatsapp']}").json()["conversations"]) == 2
+    ask(boss, "عندكم مكيف؟ رقمي 1098765432")
+    assert "***" in boss.get("/console/api/gaps").json()[0]["q"]
+    boss.delete(p + f"?ids={cs['web']}")
+    assert [c["channel"] for c in boss.get("/console/api/convs").json()] == ["whatsapp"] and boss.get("/console/api/gaps").json() == []
+
+
+def test_wa_message_survives_restart(boss, clean):
+    raw = json.dumps(wa_msg("وش الشريحة", "r1")).encode()
+    with db.S() as s:  # حُفظت رسالة العميل ثم توقف الخادم قبل الرد
+        s.add(db.Hook(raw=raw))
+        s.commit()
+    cid = chat.open_conv("wa:SA.99", "whatsapp", phone="966500000001")
+    with db.S() as s:
+        chat.add(s, cid, "user", "وش الشريحة", ext="r1")
+        s.commit()
+    with TestClient(server.app, base_url="https://testserver"):
+        import time
+        for _ in range(200):
+            with db.S() as s:
+                if not s.scalar(select(db.Hook.id)):
+                    break
+            time.sleep(.01)
+    with db.S() as s:
+        assert [m.role for m in s.scalars(select(db.Msg).order_by(db.Msg.id))] == ["user", "bot"]
+        assert not s.scalar(select(db.Hook.id))
+
+
+def test_bad_message_does_not_drop_batch(boss, clean):
+    b = wa_msg("x", "b1")
+    v = b["entry"][0]["changes"][0]["value"]
+    v["messages"] = [{"from_user_id": "SA.99", "id": "b0", "type": "text"}, wa_msg("وش الشريحة", "b2")["entry"][0]["changes"][0]["value"]["messages"][0]]
+    hook(boss, b)
+    assert "NFC" in json.dumps(clean.sent, ensure_ascii=False)
+
+
+def test_forgotten_staff_chat_returns_to_bot(boss, clean):
+    hook(boss, wa_msg("وش الشريحة", "f1"))
+    cid = boss.get("/console/api/convs").json()[0]["id"]
+    boss.post(f"/console/api/convs/{cid}/reply", json={"text": "هلا"})
+    n = len(clean.sent)
+    hook(boss, wa_msg("وش الشريحة", "f2"))
+    assert not any("NFC" in str(x) for x in clean.sent[n:]) and boss.get("/console/api/me").json()["badges"]["inbox"] == 1
+    assert [c["id"] for c in boss.get("/console/api/convs?status=waiting").json()] == [cid]
+    with db.S() as s:
+        for m in s.scalars(select(db.Msg)):
+            m.at -= timedelta(hours=13)
+        s.commit()
+    hook(boss, wa_msg("وش الشريحة", "f3"))
+    assert any("NFC" in str(x) for x in clean.sent[n:])
+
+
+def test_visitors_behind_cloudflare_have_own_limit(web):
+    f = lambda i: web.post("/api/ask", json={"text": "وش الشريحة", "sid": f"{i:030d}"}, headers={"CF-Connecting-IP": f"9.9.9.{i}", "X-Forwarded-For": f"9.9.9.{i}, 172.70.0.1"}).status_code  # noqa: E731
+    assert {f(i) for i in range(30)} == {200}
+    assert 429 in {f(1) for _ in range(25)}
+
+
+def test_change_during_tests_is_not_published(boss, clean, monkeypatch):
+    with db.S() as s:
+        x = fakes.proposal()
+        p = db.Proposal(kind="add", item_id="ac_new", after={k: x[k] for k in ("cat", "q", "a", "s", "alt", "next", "expires")}, tests=[], source="", by="")
+        s.add(p)
+        s.commit()
+        pid = p.id
+
+    async def run_cases(cases, bank=None):
+        with db.S() as s:
+            s.get(db.Proposal, pid).status = "rejected"
+            s.commit()
+        return []
+    monkeypatch.setattr(brain, "run_cases", run_cases)
+    with pytest.raises(ValueError):
+        asyncio.run(agents.publish(pid, "x"))
+    assert "ac_new" not in brain.live.items
+
+
+def test_failed_run_keeps_cost(boss, clean):
+    async def job():
+        await agents.think("x", "y")
+        raise RuntimeError("boom")
+    clean.agent["text"] = "ok"
+    boss.portal.call(lambda: started(job))
+    with db.S() as s:
+        r = s.scalar(select(db.Run).order_by(db.Run.id.desc()))
+        assert r.status == "failed" and r.cost > 0
+
+
+async def started(job):
+    agents.start("updates", "x", job)
+    await asyncio.gather(*agents.tasks)
+
+
+def test_chunked_body_limit(web):
+    assert web.post("/webhooks/whatsapp", content=(b"x" * 100_000 for _ in range(30))).status_code == 413
+
+
+def test_old_messages_purged_from_active_chat(web):
+    ask(web, "وش الشريحة")
+    with db.S() as s:
+        s.scalar(select(db.Msg).where(db.Msg.role == "user")).at = db.now() - timedelta(days=400)
+        s.commit()
+    agents.purge()
+    with db.S() as s:
+        assert [m.role for m in s.scalars(select(db.Msg))] == ["bot"]
 
 
 def test_simulation(boss, clean):
@@ -496,6 +600,60 @@ def test_wa_connect_from_console(boss, clean, monkeypatch):
         assert not whatsapp.E["WA_TOKEN"] == b["token"]
     finally:
         whatsapp.E.update(before)
+
+
+def test_other_language(web, clean):
+    r = ask(web, "what is the price").json()
+    assert r["lang"] == "en" and r["text"].startswith("Plans") and not r["audio"] and r["speak"] is None
+
+
+def test_wa_simulator_never_sends(boss, clean):
+    r = boss.post("/console/api/wa/sim", json={"phone": "0512345678", "text": "وش الشريحة"}).json()
+    assert [m["role"] for m in r["msgs"]] == ["user", "bot"] and r["rows"]
+    r = boss.post("/console/api/wa/sim", json={"phone": "0512345678", "text": "x", "item": r["rows"][0]["id"]}).json()
+    assert len(r["msgs"]) == 4
+    boss.post(f"/console/api/convs/{r['id']}/reply", json={"text": "حياك الله"})
+    d = boss.get("/console/api/wa/sim?phone=966512345678").json()
+    assert d["msgs"][-1]["role"] == "human" and clean.sent == []
+    assert boss.get("/console/api/analytics").json()["convs"] == 0
+    assert boss.post("/console/api/wa/sim", json={"phone": "123", "text": "x"}).status_code == 422
+
+
+def test_sales_leads(boss, clean):
+    ask(boss, "عندنا 120 مركبة وابي عرض", phone="0500000001", name="خالد")
+    with db.S() as s:
+        c = s.scalar(select(db.Conv))
+        cid, c.last_in = c.id, db.now() - timedelta(minutes=20)
+        s.commit()
+    clean.agent["json"] = {"leads": [{"id": cid, "company": "نقل", "vehicles": 120, "city": "جدة", "need": "حدود", "heat": "hot", "yearly_price": 50, "step": "اتصل"},
+                                     {"id": 999, "company": "x", "vehicles": 1, "city": "", "need": "", "heat": "hot", "yearly_price": 50, "step": ""}]}
+    finish(boss, boss.post("/console/api/run/sales").json()["run"])
+    d = boss.get("/console/api/leads").json()
+    assert len(d) == 1 and d[0]["value"] == 6000 and boss.get("/console/api/me").json()["badges"]["leads"] == 1
+    assert "لا توجد" in finish(boss, boss.post("/console/api/run/sales").json()["run"])["summary"]
+    assert boss.put(f"/console/api/leads/{d[0]['id']}", json={"stage": "contacted", "note": "رد"}).status_code == 200
+    assert boss.get("/console/api/me").json()["badges"]["leads"] == 0
+    boss.delete(f"/console/api/convs/{cid}")
+    assert boss.get("/console/api/leads").json() == []
+
+
+def test_embedding_only_on_company_sites(web):
+    assert "https://syarahapp.com.sa" in web.get("/").headers["content-security-policy"] and web.get("/console").headers["x-frame-options"] == "DENY"
+    assert "miftah" in web.get("/widget.js").text
+
+
+def test_customer_resumes_chat(boss, clean):
+    ask(boss, "ابي اكلم موظف")
+    cid = boss.get("/console/api/convs").json()[0]["id"]
+    boss.post(f"/console/api/convs/{cid}/reply", json={"text": "هلا بك"})
+    d = boss.get("/api/history", headers={"X-Sid": SID}).json()
+    assert d["status"] == "human" and [m["role"] for m in d["msgs"]] == ["user", "bot", "human"]
+    assert boss.get("/api/history", headers={"X-Sid": "b" * 36}).json()["msgs"] == [] and boss.get("/api/history").status_code == 422
+
+
+def test_console_names_the_wrong_field(boss):
+    b = {"token": "T" * 40, "phone_id": "0510", "waba_id": "33333", "app_id": "44444", "app_secret": "a" * 32}
+    assert "وليس رقم الجوال" in boss.post("/console/api/whatsapp", json=b).json()["error"]
 
 
 def test_plain_text():

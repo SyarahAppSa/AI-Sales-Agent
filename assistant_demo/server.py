@@ -3,11 +3,9 @@ import asyncio
 import hashlib
 import hmac
 import logging
-import time
-from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -35,12 +33,38 @@ whatsapp.load()
 @asynccontextmanager
 async def life(app):
     t = asyncio.create_task(agents.loop())
+    whatsapp.replay()
     yield
     t.cancel()
+    if whatsapp.bg:
+        await asyncio.wait(set(whatsapp.bg), timeout=20)  # ينهي الردود الجارية قبل الإغلاق
 
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=life)
 app.include_router(console.api)
+
+
+class Limit:
+    """يعدّ بايتات الطلب فعليًا، لأن الطلب المجزأ لا يصرّح بحجمه."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        n = 0
+
+        async def rec():
+            nonlocal n
+            m = await receive()
+            n += len(m.get("body", b""))
+            if n > 1_000_000:
+                raise HTTPException(413, "الطلب كبير")
+            return m
+        await self.app(scope, rec, send)
+
+
+app.add_middleware(Limit)
 
 
 @app.exception_handler(HTTPException)
@@ -50,6 +74,11 @@ async def on_http(req, e):
 
 @app.exception_handler(RequestValidationError)
 async def on_invalid(req, e):
+    names = {"token": "رمز الوصول الدائم: انسخه كاملًا بلا مسافات", "phone_id": "معرّف رقم الهاتف: أرقام فقط من صفحة API Setup، وليس رقم الجوال", "waba_id": "معرّف حساب واتساب للأعمال: أرقام فقط",
+             "app_id": "معرّف التطبيق: أرقام فقط", "app_secret": "سر التطبيق: 32 حرفًا ورقمًا من App settings ثم Basic", "pin": "رمز PIN: ستة أرقام بالضبط", "email": "البريد الإلكتروني غير صحيح", "name": "الاسم قصير",
+             "phone": "رقم الجوال غير صحيح، مثاله 05XXXXXXXX", "retention_days": "مدة الحفظ من 1 إلى 730 يومًا", "agent_daily_usd": "حد الصرف من 0 إلى 500 دولار", "widget_sites": "اكتب كل موقع كاملًا مثل https://example.com"}
+    if req.url.path.startswith("/console") and (bad := list(dict.fromkeys(names[k] for x in e.errors() for k in map(str, x["loc"]) if k in names))):
+        return JSONResponse({"error": "، ".join(bad)}, 422)
     long = any("too_long" in x["type"] for x in e.errors())
     short = any("password" in x["loc"] for x in e.errors())
     return JSONResponse({"error": "كلمة المرور 10 أحرف على الأقل" if short else "النص أطول من المسموح" if long else "تأكد من تعبئة الحقول بشكل صحيح"}, 422)
@@ -63,27 +92,17 @@ async def headers(req: Request, call_next):
     r.headers["X-Robots-Tag"] = "noindex, nofollow"
     r.headers["X-Content-Type-Options"] = "nosniff"
     r.headers["Referrer-Policy"] = "no-referrer"
-    r.headers["X-Frame-Options"] = "DENY"
+    if req.url.path == "/":  # صفحة العميل فقط تُضمَّن، وفي مواقع الشركة المحددة من الإعدادات
+        r.headers["Content-Security-Policy"] = "frame-ancestors 'self' " + db.setting("widget_sites")
+    else:
+        r.headers["X-Frame-Options"] = "DENY"
     if req.url.path.startswith("/console"):
         r.headers["Cache-Control"] = "no-store"
         r.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
     return r
 
 
-hits: dict[str, deque] = defaultdict(deque)
-
-
-def allow(key, n):
-    t = time.time()
-    if len(hits) > 5000:
-        hits.clear()
-    h = hits[key]
-    while h and t - h[0] > 60:
-        h.popleft()
-    h.append(t)
-    return len(h) <= n
-
-
+allow, hits = chat.allow, chat.hits
 SID = Field(pattern=r"^[A-Za-z0-9_-]{20,60}$")
 
 
@@ -111,20 +130,36 @@ async def ask(b: Ask, req: Request):
     r, mid = await chat.handle(cid, b.text.strip())
     if not r:
         return {"human": True}
-    speak, parts = voice.register(r["text"]) if not r["audio"] else (None, 0)
+    speak, parts = voice.register(r["text"]) if not r["audio"] and r["lang"] == "ar" else (None, 0)
     if speak and b.mode == "call" and b.voice in voice.VOICES:  # يبدأ توليد الجملة الأولى قبل أن يطلبها المتصفح
         for t in voice.SPOKEN[speak]:
             x = asyncio.create_task(voice.clip(b.voice, t))
             whatsapp.bg.add(x)
             x.add_done_callback(whatsapp.bg.discard)
     return {"id": mid, "text": r["text"], "audio": r["audio"], "next": r["next"], "end": r.get("end", False), "speak": speak, "parts": parts,
-            "wait": r["kind"] == "human", "engine": r["engine"], "updated": brain.live.dates.get(r["id"])}
+            "wait": r["kind"] == "human", "engine": r["engine"], "lang": r["lang"], "updated": brain.live.dates.get(r["id"])}
+
+
+SidHeader = Header(alias="X-Sid", pattern=r"^[A-Za-z0-9_-]{20,60}$")  # في الترويسة لا في الرابط، حتى لا يظهر في السجلات
+
+
+@app.get("/api/history")
+def history(req: Request, sid: str = SidHeader):
+    """محادثة الزائر نفسه ليكملها بعد إغلاق الصفحة."""
+    if not allow("h:" + console.ip(req), 30):
+        return JSONResponse({"error": "انتظر قليلًا"}, 429)
+    with S() as s:
+        c = s.scalar(select(Conv).where(Conv.key == key(sid)))
+        if not c:
+            return {"status": "bot", "msgs": []}
+        ms = s.scalars(select(Msg).where(Msg.conv_id == c.id, Msg.role != "system").order_by(Msg.id.desc()).limit(60)).all()[::-1]
+        return {"status": c.status, "msgs": [{"id": m.id, "role": m.role, "text": m.text, "by": m.author} for m in ms]}
 
 
 @app.get("/api/updates")
-def updates(sid: str, req: Request, after: int = 0):
+def updates(req: Request, after: int = 0, sid: str = SidHeader):
     """ردود الموظف للمحادثة المفتوحة في الموقع."""
-    if not allow("u:" + console.ip(req), 60):
+    if not allow("u:" + key(sid), 60) or not allow("up:" + console.ip(req), 600):
         return JSONResponse({"error": "انتظر قليلًا"}, 429)
     with S() as s:
         c = s.scalar(select(Conv).where(Conv.key == key(sid)))
@@ -207,7 +242,7 @@ async def wa_hook(req: Request):
 def healthz():
     with S() as s:
         s.scalar(select(1))
-    return {"ok": True, "ai": bool(brain.client), "tts": bool(voice.KEY), "whatsapp": whatsapp.ready(), "items": len(brain.live.items), "rev": brain.live.rev}
+    return {"ok": True, "ai": bool(brain.client), "tts": bool(voice.KEY), "whatsapp": whatsapp.ready(), "items": len(brain.live.items), "rev": brain.live.rev, "agents": agents.alive()}
 
 
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -216,6 +251,11 @@ app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 @app.get("/")
 def home():
     return FileResponse(HERE / "static" / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/widget.js")
+def widget():
+    return FileResponse(HERE / "static" / "widget.js", media_type="text/javascript", headers={"Cache-Control": "public, max-age=300", "Cross-Origin-Resource-Policy": "cross-origin"})
 
 
 @app.get("/console")

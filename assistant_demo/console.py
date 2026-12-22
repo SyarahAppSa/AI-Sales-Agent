@@ -11,14 +11,14 @@ from datetime import date, timedelta
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, delete, func, or_, select
 
 import agents
 import brain
 import chat
 import voice
 import whatsapp
-from db import (DEFAULTS, RIYADH, Ack, Audit, Brief, Case, Conv, Gap, Item, Login, Msg, Proposal, Revision, Run, S, Source, User, audit,
+from db import (DEFAULTS, REAL, RIYADH, Ack, Audit, Brief, Case, Conv, Gap, Item, Lead, Login, Msg, Proposal, Revision, Run, S, Source, User, audit,
                 now, set_setting, setting)
 
 api = APIRouter(prefix="/console/api")
@@ -60,7 +60,9 @@ def throttle(*keys):
 
 
 def ip(req):
-    return req.headers.get("x-forwarded-for", req.client.host if req.client else "?").split(",")[-1].strip()
+    """Render خلف Cloudflare، وآخر قيمة في X-Forwarded-For عنوانها هي لا عنوان الزائر."""
+    h = req.headers
+    return (h.get("cf-connecting-ip") or h.get("true-client-ip") or h.get("x-forwarded-for", "").split(",")[-1].strip() or (req.client.host if req.client else "?"))[:64]
 
 
 def guard(req: Request):
@@ -182,14 +184,21 @@ def logout(req: Request, resp: Response, u=Depends(user)):
     return {"ok": True}
 
 
+def silent():
+    """محادثات مع موظف آخر رسالة فيها من العميل."""
+    last = select(func.max(Msg.id)).where(Msg.conv_id == Conv.id, Msg.role != "system").correlate(Conv).scalar_subquery()
+    return and_(Conv.status == "human", select(Msg.role).where(Msg.id == last).scalar_subquery() == "user")
+
+
 def badges(s, u):
     acked = select(Ack.brief_id).where(Ack.user_id == u.id)
-    return {"inbox": s.scalar(select(func.count()).where(Conv.status == "waiting")),
+    return {"inbox": s.scalar(select(func.count()).select_from(Conv).where(or_(Conv.status == "waiting", silent()))),
             "updates": s.scalar(select(func.count()).where(Proposal.status == "pending")),
             "gaps": s.scalar(select(func.count()).where(Gap.status == "open")),
             "team": s.scalar(select(func.count()).where(Brief.id.not_in(acked), Brief.at >= u.created)),
+            "leads": s.scalar(select(func.count()).select_from(Lead).join(Conv, Conv.id == Lead.conv_id).where(Lead.stage == "new", Lead.heat != "cold", REAL)),
             "tests": s.scalar(select(func.count()).where(Case.ok.is_(False))),
-            "quality": s.scalar(select(func.count()).where(Msg.score == 0))}
+            "quality": s.scalar(select(func.count()).where(or_(Msg.score == 0, Msg.rating == 0)))}
 
 
 @api.get("/me")
@@ -209,6 +218,8 @@ def home(u=Depends(user)):
             last[r.agent] = r.dict("status", "summary", "at", "ended", "by")
         wait = [conv_row(s, c) for c in s.scalars(select(Conv).where(Conv.status == "waiting").order_by(Conv.last_in).limit(5))]
         bad = s.scalars(select(Source).where(Source.active, Source.error.is_not(None))).all()
+        if u.role != "manager":
+            return {"today": {k: v for k, v in agents.stats(t).items() if "usd" not in k}, "badges": badges(s, u), "waiting": wait, "report": None, "errors": [], "agents": []}
         return {"today": agents.stats(t), "badges": badges(s, u), "report": rep and rep.dict("summary", "ended"), "waiting": wait, "errors": [f"{x.name}: {x.error}" for x in bad],
                 "agents": [{"id": k, "name": n, "about": a, "last": last.get(k)} for k, (n, a) in agents.AGENTS.items()], "wa_month": whatsapp.month_count()}
 
@@ -224,6 +235,8 @@ def convs(status: str = "", channel: str = "", q: str = "", u=Depends(user)):
     w = select(Conv).order_by(Conv.updated.desc()).limit(100)
     if status == "mine":
         w = w.where(Conv.status == "human", Conv.owner == u.name)
+    elif status == "waiting":
+        w = w.where(or_(Conv.status == "waiting", silent()))
     elif status:
         w = w.where(Conv.status == status)
     if channel:
@@ -284,17 +297,29 @@ async def assist(id: int, u=Depends(user)):
         fail("تعذر تجهيز الاقتراح. حاول مرة ثانية أو اكتب ردك بنفسك.", 502)
 
 
-def same_person(c):
-    """محادثات نفس العميل في كل القنوات. الرقم يكفي بآخر 9 خانات."""
+def same_person(s, c):
+    """المحادثات بنفس آخر 9 خانات من الجوال. رقم واتساب مؤكد من Meta، ورقم الموقع كتبه الزائر بنفسه ويحتاج تأكيد المدير."""
     p = re.sub(r"\D", "", c.phone)[-9:]
-    return or_(Conv.id == c.id, *([Conv.phone.endswith(p)] if len(p) == 9 else []))
+    cs = s.scalars(select(Conv).where(or_(Conv.id == c.id, *([Conv.phone.endswith(p)] if len(p) == 9 else []))).order_by(Conv.id)).all()
+    return [(x, x.id == c.id or x.channel == c.channel == "whatsapp") for x in cs]
+
+
+def pick(s, c, ids):
+    want = {int(i) for i in ids.split(",") if i.isdigit()}
+    return [x for x, sure in same_person(s, c) if (x.id in want if want else sure)]
+
+
+@api.get("/convs/{id}/person")
+def person(id: int, u=Depends(manager)):
+    with S() as s:
+        return [conv_row(s, x) | {"email": x.email, "sure": sure} for x, sure in same_person(s, get(s, Conv, id))]
 
 
 @api.get("/convs/{id}/export")
-def export(id: int, u=Depends(manager)):
+def export(id: int, ids: str = "", u=Depends(manager)):
     with S() as s:
         c = get(s, Conv, id)
-        cs = s.scalars(select(Conv).where(same_person(c)).order_by(Conv.id)).all()
+        cs = pick(s, c, ids)
         out = [x.dict("channel", "name", "phone", "email", "created", "reason") | {"messages": [m.dict("role", "text", "at") for m in s.scalars(select(Msg).where(Msg.conv_id == x.id).order_by(Msg.id))]} for x in cs]
         audit(s, u.name, f"صدّر بيانات عميل ({len(cs)} محادثة)")
         s.commit()
@@ -322,13 +347,14 @@ def conv_act(id: int, act: str, u=Depends(user)):
 
 
 @api.delete("/convs/{id}")
-def conv_del(id: int, person: bool = False, u=Depends(manager)):
+def conv_del(id: int, ids: str = "", u=Depends(manager)):
     with S() as s:
         c = get(s, Conv, id)
-        cs = s.scalars(select(Conv).where(same_person(c))).all() if person else [c]
+        cs = pick(s, c, ids) if ids else [c]
+        s.execute(delete(Gap).where(Gap.conv_id.in_([x.id for x in cs])))
         for x in cs:
             s.delete(x)
-        audit(s, u.name, f"حذف كل بيانات عميل ({len(cs)} محادثة)" if person else f"حذف المحادثة رقم {id}")
+        audit(s, u.name, f"حذف بيانات عميل ({len(cs)} محادثة)" if ids else f"حذف المحادثة رقم {id}")
         s.commit()
     return {"ok": True}
 
@@ -540,7 +566,7 @@ async def undo(id: int, u=Depends(manager)):
 
 @api.post("/try")
 async def playground(b: Text, u=Depends(user)):
-    r = await brain.answer(b.text[:400], limit=False)
+    r = await brain.answer(b.text[:400])
     x = brain.live.items.get(r["id"])
     return {k: r[k] for k in ("text", "kind", "engine", "ms", "id")} | {"title": x and x["q"]}
 
@@ -665,7 +691,7 @@ def analytics(days: int = 7, u=Depends(manager)):
     since = t - timedelta(days=days - 1)
     with S() as s:
         by = defaultdict(lambda: [0, 0])
-        for at, h in s.execute(select(Conv.created, Conv.handoff).where(Conv.created >= since)):
+        for at, h in s.execute(select(Conv.created, Conv.handoff).where(Conv.created >= since, REAL)):
             by[at.astimezone(RIYADH).date()][int(h)] += 1
     line = [[(since + timedelta(days=i)).date().isoformat(), *by[(since + timedelta(days=i)).date()]] for i in range(days)]
     return agents.stats(since) | {"line": line, "prev": agents.stats(since - timedelta(days=days), since)}
@@ -678,7 +704,7 @@ def settings(req: Request, u=Depends(manager)):
     with S() as s:
         return {"values": {k: setting(k) for k in DEFAULTS}, "spent": round(agents.spent_today(), 2),
                 "wa": {k: bool(v) for k, v in whatsapp.E.items()} | {"url": f"https://{host}/webhooks/whatsapp", "month": whatsapp.month_count(), "ready": whatsapp.ready(), "number": setting("wa_number").split("|"), "saved": bool(setting("wa_vault"))},
-                "models": {"reply": brain.MODEL, "agents": agents.MODELS[0]},
+                "vault": bool(whatsapp.VAULT), "trial_number": os.environ.get("WA_TRIAL_NUMBER", ""), "models": {"reply": brain.MODEL, "agents": agents.MODELS[0]},
                 "users": [x.dict("id", "name", "email", "role", "active") | {"joined": bool(x.pw)} for x in s.scalars(select(User).order_by(User.id))],
                 "audit": [a.dict("who", "what", "at") for a in s.scalars(select(Audit).order_by(Audit.id.desc()).limit(60))]}
 
@@ -714,22 +740,79 @@ def wa_off(u=Depends(manager)):
     return {"ok": True}
 
 
+class SimIn(BaseModel):
+    phone: str = Field(pattern=r"^(\+?966|0)?5\d{8}$")
+    text: str = Field("", max_length=1000)
+    item: str = Field("", max_length=60)
+
+
+def sim_thread(s, phone):
+    c = s.scalar(select(Conv).where(Conv.key == f"wa:{whatsapp.SIM}{phone}"))
+    if not c:
+        return {"status": "bot", "msgs": [], "rows": []}
+    ms = s.scalars(select(Msg).where(Msg.conv_id == c.id, Msg.role != "system").order_by(Msg.id.desc()).limit(60)).all()[::-1]
+    x = brain.live.items.get(ms[-1].item_id) if ms and ms[-1].role == "bot" and ms[-1].kind == "bank" else None
+    return {"id": c.id, "status": c.status, "msgs": [m.dict("id", "role", "text", "at", "ms", "author") for m in ms],
+            "rows": [{"id": i, "title": brain.live.items[i]["q"]} for i in x["next"] if i in brain.live.items] if x else []}
+
+
+@api.get("/wa/sim")
+def sim_get(phone: str, u=Depends(manager)):
+    with S() as s:
+        return sim_thread(s, "966" + re.sub(r"\D", "", phone)[-9:])
+
+
+@api.post("/wa/sim")
+async def sim_send(b: SimIn, u=Depends(manager)):
+    """رسالة عميل افتراضي تمر بنفس معالجة رسائل Meta."""
+    p = "966" + re.sub(r"\D", "", b.phone)[-9:]
+    m = {"from": p, "from_user_id": whatsapp.SIM + p, "id": "simin." + secrets.token_hex(8), "type": "text", "text": {"body": b.text}}
+    if b.item:
+        m |= {"type": "interactive", "interactive": {"type": "list_reply", "list_reply": {"id": "ask:" + b.item, "title": b.text}}}
+    await whatsapp.incoming(m, [{"user_id": whatsapp.SIM + p, "profile": {"name": "عميل المحاكاة"}}])
+    with S() as s:
+        return sim_thread(s, p)
+
+
+# ---------- فرص البيع
+@api.get("/leads")
+def leads(u=Depends(user)):
+    with S() as s:
+        return [l.dict() | c.dict("channel", "name", "phone", "email", "last_in") | {"id": l.id, "sim": c.key.startswith("wa:" + whatsapp.SIM)} for l, c in
+                s.execute(select(Lead, Conv).join(Conv, Conv.id == Lead.conv_id).order_by(Lead.value.desc().nulls_last(), Lead.id.desc()).limit(500)).all()]
+
+
+class LeadIn(BaseModel):
+    stage: str = Field(pattern="^(new|contacted|won|lost)$")
+    note: str = Field("", max_length=500)
+
+
+@api.put("/leads/{id}")
+def lead_save(id: int, b: LeadIn, u=Depends(user)):
+    with S() as s:
+        l = get(s, Lead, id)
+        l.stage, l.note, l.owner = b.stage, b.note.strip(), u.name
+        s.commit()
+    return {"ok": True}
+
+
 class SettingsIn(BaseModel):
     bot_on: str | None = Field(None, pattern="^[01]$")
     retention_days: int | None = Field(None, ge=1, le=730)
     agent_daily_usd: float | None = Field(None, ge=0, le=500)
     wa_managers: str | None = Field(None, max_length=300)
     say: str | None = Field(None, max_length=4000)
+    widget_sites: str | None = Field(None, max_length=600, pattern=r"^(https://[a-z0-9.-]+(\s+|$))*$")
 
 
 @api.post("/settings")
 def settings_save(b: SettingsIn, u=Depends(manager)):
-    names = {"bot_on": "تشغيل المساعد", "retention_days": "مدة حفظ المحادثات", "agent_daily_usd": "حد صرف الوكلاء", "wa_managers": "أرقام المدراء في واتساب", "say": "قاموس النطق"}
+    names = {"bot_on": "تشغيل المساعد", "retention_days": "مدة حفظ المحادثات", "agent_daily_usd": "حد صرف الوكلاء", "wa_managers": "أرقام المدراء في واتساب", "say": "قاموس النطق", "widget_sites": "مواقع الويدجت"}
     d = b.model_dump(exclude_none=True)
     for k, v in d.items():
         set_setting(k, v)
     with S() as s:
-        audit(s, u.name, "غيّر: " + "، ".join(names[k] + (f" إلى {d[k]}" if k not in ("say", "wa_managers", "bot_on") else " (إيقاف)" if d[k] == "0" else "") for k in d))
+        audit(s, u.name, "غيّر: " + "، ".join(names[k] + (f" إلى {d[k]}" if k not in ("say", "wa_managers", "bot_on", "widget_sites") else " (إيقاف)" if d[k] == "0" else "") for k in d))
         s.commit()
     return {"ok": True}
 
@@ -751,6 +834,11 @@ def invite(b: Invite, req: Request, u=Depends(manager)):
                 fail("يوجد عضو بنفس الاسم. أضف اسم العائلة للتمييز.")
             x = User(email=mail, name=b.name.strip(), role=b.role)
             s.add(x)
+        elif x.role != b.role:
+            if x.id == u.id:
+                fail("لا يمكنك تغيير صلاحية حسابك")
+            x.role = b.role
+            audit(s, u.name, f"غيّر صلاحية {x.name} إلى {'مدير' if b.role == 'manager' else 'موظف'}")
         x.invite, x.invite_until, x.active = sha(t), now() + timedelta(days=7), True
         audit(s, u.name, f"أصدر رابط دخول لـ{x.name}")
         s.commit()

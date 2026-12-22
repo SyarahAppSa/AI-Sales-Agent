@@ -26,10 +26,12 @@ class Claude:
             self.assist = k["messages"][0]["content"]
             return msg({"summary": "يسأل عن رصيده", "reply": "حياك الله، زودنا برقم الشركة.", "check": "رصيد المحفظة"})
         q = k["messages"][0]["content"].split("سؤال العميل الآن:\n")[1]
-        r = {"kind": "unknown", "id": "none", "text": "", "reason": "none", "on_topic": True}
+        r = {"kind": "unknown", "id": "none", "text": "", "reason": "none", "on_topic": True, "lang": "ar"}
         ids = k["output_config"]["format"]["schema"]["properties"]["id"]["enum"]
         if self.wrong:
             pass
+        elif "price" in q:
+            r |= {"kind": "compose", "id": "price_all", "text": "Plans start at 5 SAR.", "lang": "en"}
         elif "موظف" in q:
             r |= {"kind": "human", "reason": "asked"}
         elif "120" in q:

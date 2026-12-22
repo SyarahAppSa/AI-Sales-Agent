@@ -15,12 +15,12 @@ from datetime import timedelta
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 import agents
 import brain
 import chat
-from db import RIYADH, Conv, Msg, S, now, set_setting, setting
+from db import RIYADH, SIM, Conv, Hook, Msg, S, now, set_setting, setting
 
 log = logging.getLogger("assistant")
 KEYS = ("WA_TOKEN", "WA_PHONE_ID", "WA_APP_SECRET", "WA_VERIFY_TOKEN")
@@ -104,6 +104,7 @@ def signed(raw, header):
     return bool(E["WA_APP_SECRET"]) and hmac.compare_digest(want.encode(), (header or "").encode())
 
 
+
 async def post(body):
     async with httpx.AsyncClient(timeout=20) as c:
         r = await c.post(f"{API}/{E['WA_PHONE_ID']}/messages", headers={"Authorization": f"Bearer {E['WA_TOKEN']}"},
@@ -125,7 +126,8 @@ def target(c):
 async def send(conv_id, msg_id, text, nxt=()):
     """يرسل الرد ويسجل حالة التسليم على رسالته."""
     with S() as s:
-        to = target(s.get(Conv, conv_id))
+        c = s.get(Conv, conv_id)
+        to, fake = target(c), c.key.startswith("wa:" + SIM)
     rows = [{"id": f"ask:{i}", "title": brain.live.items[i]["q"][:24], "description": brain.live.items[i]["q"][:72]} for i in nxt if i in brain.live.items][:10]
     if rows and len(text) <= 1024:
         body = {"type": "interactive", "interactive": {"type": "list", "body": {"text": text}, "action": {"button": "أسئلة ذات صلة", "sections": [{"title": "اختر سؤالًا", "rows": rows}]}}}
@@ -133,7 +135,7 @@ async def send(conv_id, msg_id, text, nxt=()):
         body = {"type": "text", "text": {"preview_url": False, "body": text[:4096]}}
     ext, st = None, "sent"
     try:
-        ext = (await post({**to, **body}))["messages"][0]["id"]
+        ext = "sim." + secrets.token_hex(8) if fake else (await post({**to, **body}))["messages"][0]["id"]
     except (RuntimeError, httpx.HTTPError, KeyError, IndexError) as e:
         log.warning("whatsapp send %s", e)
         st = f"failed {e}"[:60]
@@ -159,7 +161,31 @@ def body_text(m):
     return None
 
 
-async def incoming(m, contacts):
+def fresh(s, cid, ext, again):
+    """صحيح إذا لم تُعالج الرسالة. عند الإعادة بعد توقف الخادم تُستأنف الرسالة المحفوظة التي بلا رد."""
+    x = s.scalar(select(Msg.id).where(Msg.ext == ext))
+    return not x or again and not s.scalar(select(Msg.id).where(Msg.conv_id == cid, Msg.id > x, Msg.role != "user").limit(1))
+
+
+def put(s, cid, text, ext):
+    if not s.scalar(select(Msg.id).where(Msg.ext == ext)):
+        chat.add(s, cid, "user", text, ext=ext)
+
+
+async def seen(id):
+    try:
+        await post({"status": "read", "message_id": id, "typing_indicator": {"type": "text"}})
+    except (RuntimeError, httpx.HTTPError):
+        pass
+
+
+def later(co):
+    t = asyncio.get_running_loop().create_task(co)
+    bg.add(t)
+    t.add_done_callback(bg.discard)
+
+
+async def incoming(m, contacts, again=False):
     uid = m.get("from_user_id") or m.get("from")
     if not uid or not m.get("id"):
         return
@@ -172,9 +198,9 @@ async def incoming(m, contacts):
         return
     if text is None:
         with S() as s:
-            if s.scalar(select(Msg.id).where(Msg.ext == m["id"])):
+            if not fresh(s, cid, m["id"], again):
                 return
-            chat.add(s, cid, "user", {"audio": "[رسالة صوتية]", "image": "[صورة]", "document": "[ملف]", "location": "[موقع]"}.get(m.get("type"), "[مرفق]"), ext=m["id"])
+            put(s, cid, {"audio": "[رسالة صوتية]", "image": "[صورة]", "document": "[ملف]", "location": "[موقع]"}.get(m.get("type"), "[مرفق]"), m["id"])
             conv = s.get(Conv, cid)
             conv.last_in, human = now(), conv.status == "human"
             t = "أقدر أقرأ الرسائل المكتوبة فقط. اكتب لي سؤالك، أو اكتب «موظف» وأحولك لفريقنا."
@@ -186,16 +212,15 @@ async def incoming(m, contacts):
     text = text.strip()[:1000]
     if not text:
         return
-    try:
-        await post({"status": "read", "message_id": m["id"], "typing_indicator": {"type": "text"}})
-    except (RuntimeError, httpx.HTTPError):
-        pass
+    if not uid.startswith(SIM):
+        later(seen(m["id"]))
+        await asyncio.sleep(0)  # يبدأ إشعار القراءة قبل الرد
     managers = {re.sub(r"\D", "", x) for x in setting("wa_managers").split(",")} - {""}
     if phone and phone in managers and re.match(r"تحديث\s*[:：]", text):
         with S() as s:
-            if s.scalar(select(Msg.id).where(Msg.ext == m["id"])):
+            if not fresh(s, cid, m["id"], again):
                 return
-            chat.add(s, cid, "user", text, ext=m["id"])
+            put(s, cid, text, m["id"])
             s.commit()
         t = "وصل التحديث. وكيل التحديثات يجهز التعديل المقترح، واعتماده من لوحة التحكم."
         try:
@@ -207,7 +232,12 @@ async def incoming(m, contacts):
             s.commit()
         await send(cid, r.id, t)
         return
-    r, mid = await chat.handle(cid, text, m["id"])
+    if not chat.allow("wa:" + uid, 15):  # إغراق: تُحفظ الرسالة بلا رد
+        with S() as s:
+            put(s, cid, text, m["id"])
+            s.commit()
+        return
+    r, mid = await chat.handle(cid, text, m["id"], again)
     if r:
         await send(cid, mid, r["text"], r["next"])
 
@@ -223,7 +253,7 @@ def status(x):
             s.commit()
 
 
-async def process(raw):
+async def process(raw, again=False):
     try:
         for entry in json.loads(raw).get("entry", []):
             for ch in entry.get("changes", []):
@@ -231,17 +261,47 @@ async def process(raw):
                 if ch.get("field") != "messages" or v.get("metadata", {}).get("phone_number_id") != E["WA_PHONE_ID"]:
                     continue
                 for x in v.get("statuses", []):
-                    status(x)
+                    await safe(status, x)
                 for m in v.get("messages", []):
-                    await incoming(m, v.get("contacts", []))
+                    await safe(incoming, m, v.get("contacts", []), again)
+    except (ValueError, AttributeError, TypeError):
+        log.warning("whatsapp webhook: unreadable body")
+
+
+async def safe(f, *a):
+    """رسالة واحدة معطوبة لا توقف بقية الدفعة."""
+    try:
+        r = f(*a)
+        if asyncio.iscoroutine(r):
+            await r
     except Exception:
-        log.exception("whatsapp webhook")
+        log.exception("whatsapp %s", f.__name__)
 
 
 def accept(raw):
-    t = asyncio.get_running_loop().create_task(process(raw))
-    bg.add(t)
-    t.add_done_callback(bg.discard)
+    """يحفظ الرسالة قبل أن نؤكد استلامها لـMeta، لأنها لا تعيد إرسال ما أكدناه."""
+    with S() as s:
+        x = Hook(raw=raw)
+        s.add(x)
+        s.commit()
+        run(x.id, raw)
+
+
+def replay():
+    with S() as s:
+        s.execute(delete(Hook).where(Hook.at < now() - timedelta(hours=24)))
+        s.commit()
+        for x in s.scalars(select(Hook).order_by(Hook.id)).all():
+            run(x.id, x.raw, True)
+
+
+def run(id, raw, again=False):
+    async def go():
+        await process(raw, again)
+        with S() as s:
+            s.execute(delete(Hook).where(Hook.id == id))
+            s.commit()
+    later(go())
 
 
 def window_open(c):
@@ -252,4 +312,4 @@ def month_count():
     t = now().astimezone(RIYADH).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     with S() as s:
         return s.scalar(select(func.count()).select_from(Msg).join(Conv, Conv.id == Msg.conv_id)
-                        .where(Conv.channel == "whatsapp", Msg.role.in_(["bot", "human"]), Msg.ext.is_not(None), Msg.at >= t))
+                        .where(Conv.channel == "whatsapp", Msg.role.in_(["bot", "human"]), Msg.ext.is_not(None), Msg.ext.not_like("sim.%"), Msg.at >= t))

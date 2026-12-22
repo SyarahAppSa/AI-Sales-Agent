@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text,
-                        TypeDecorator, create_engine, event, select)
+                        TypeDecorator, create_engine, event, inspect, select)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 HERE = Path(__file__).parent
@@ -161,6 +161,7 @@ class Conv(Base):
     reason: Mapped[str] = mapped_column(String(300), default="")
     owner: Mapped[str] = mapped_column(String(80), default="")
     last_in: Mapped[datetime | None]
+    scanned: Mapped[datetime | None]  # آخر رسالة قرأها وكيل المبيعات
     created: Mapped[datetime] = mapped_column(default=now)
     updated: Mapped[datetime] = mapped_column(default=now, index=True)
 
@@ -185,6 +186,25 @@ class Msg(Base):
     at: Mapped[datetime] = mapped_column(default=now, index=True)
 
 
+class Lead(Base):
+    """فرصة بيع استخرجها وكيل المبيعات من محادثة."""
+    __tablename__ = "leads"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    conv_id: Mapped[int] = mapped_column(ForeignKey("convs.id", ondelete="CASCADE"), unique=True)
+    company: Mapped[str] = mapped_column(String(150), default="")
+    vehicles: Mapped[int | None]
+    city: Mapped[str] = mapped_column(String(80), default="")
+    need: Mapped[str] = mapped_column(Text, default="")
+    heat: Mapped[str] = mapped_column(String(5), default="warm")  # hot / warm / cold
+    value: Mapped[int | None]  # قيمة الاشتراك السنوي بالريال: المركبات × السعر المعتمد
+    step: Mapped[str] = mapped_column(Text, default="")  # الخطوة التالية المقترحة
+    stage: Mapped[str] = mapped_column(String(10), default="new", index=True)  # new / contacted / won / lost
+    owner: Mapped[str] = mapped_column(String(80), default="")
+    note: Mapped[str] = mapped_column(String(500), default="")
+    seen: Mapped[datetime] = mapped_column(default=now)  # آخر رسالة قرأها الوكيل
+    created: Mapped[datetime] = mapped_column(default=now)
+
+
 class Gap(Base):
     __tablename__ = "gaps"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -192,6 +212,15 @@ class Gap(Base):
     n: Mapped[int] = mapped_column(Integer, default=1)
     samples: Mapped[list] = mapped_column(default=list)
     status: Mapped[str] = mapped_column(String(10), default="open", index=True)  # open / answered / ignored
+    conv_id: Mapped[int | None]  # ليُحذف السؤال مع بيانات صاحبه
+    at: Mapped[datetime] = mapped_column(default=now)
+
+
+class Hook(Base):
+    """رسالة واتساب خام لم تكتمل معالجتها. تُحذف فور اكتمالها، وما بقي يُعاد بعد تشغيل الخادم."""
+    __tablename__ = "hooks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    raw: Mapped[bytes] = mapped_column(LargeBinary)
     at: Mapped[datetime] = mapped_column(default=now)
 
 
@@ -240,7 +269,9 @@ class Setting(Base):
     value: Mapped[str] = mapped_column(Text)
 
 
-DEFAULTS = {"bot_on": "1", "retention_days": "90", "agent_daily_usd": "5", "wa_managers": "",
+SIM = "SIM-"  # عميل محاكي واتساب: نفس مسار القناة بلا إرسال خارجي، ولا يدخل في الأرقام
+REAL = Conv.key.not_like(f"wa:{SIM}%")
+DEFAULTS = {"bot_on": "1", "retention_days": "90", "agent_daily_usd": "5", "wa_managers": "", "widget_sites": "https://syarahapp.com.sa https://www.syarahapp.com.sa",
             "say": "سيارة آب = سيّارا آب"}  # قاموس النطق: المكتوب = المنطوق، سطر لكل كلمة
 
 
@@ -273,6 +304,10 @@ CASES = [  # أسئلة مرجعية بصياغة مختلفة عن البنك: 
 
 def init():
     Base.metadata.create_all(engine)
+    with engine.begin() as c:  # أعمدة أضيفت بعد أول إطلاق
+        for t, col, kind in (("convs", "scanned", "TIMESTAMP WITH TIME ZONE"), ("gaps", "conv_id", "INTEGER")):
+            if col not in {x["name"] for x in inspect(engine).get_columns(t)}:
+                c.exec_driver_sql(f"ALTER TABLE {t} ADD COLUMN {col} {kind}")
     bank = json.loads((HERE / "bank.json").read_text(encoding="utf-8"))
     with S() as s:
         if not s.scalar(select(Item.id).limit(1)):
