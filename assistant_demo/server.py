@@ -29,7 +29,9 @@ DAILY_AI = int(os.environ.get("DAILY_AI_LIMIT", "500"))
 client = anthropic.AsyncAnthropic(api_key=KEY, timeout=15, max_retries=1) if KEY else None
 
 VOICES = {v["id"]: v["name"] for v in json.loads((HERE / "voices.json").read_text(encoding="utf-8"))}
-DARIJAT_KEY = os.environ.get("DARIJAT_API_KEY")
+DARIJAT_KEY = os.environ.get("DARIJAT_API_KEY", "").strip()
+if DARIJAT_KEY == "PASTE_KEY_HERE":  # قيمة مؤقتة في Render حتى يوضع المفتاح
+    DARIJAT_KEY = ""
 DARIJAT = "https://tts.darijat.com"
 # نصوص الردود المركّبة التي كتبها الخادم نفسه: لا يُنطق غيرها حتى لا يصبح المسار مولّد صوت مفتوحًا
 SPOKEN: OrderedDict[str, str] = OrderedDict()
